@@ -1,7 +1,7 @@
 import * as N from './nardy-engine.js';
-import { $, $$, sound, toast, prefs, keepGame } from './common.js';
+import { $, $$, sound, toast, prefs, keepGame, oppSwitch, pageOpp } from './common.js';
 
-const V = document.body.dataset.variant === 'long' ? 'long' : 'short';
+let V = document.body.dataset.variant === 'long' ? 'long' : 'short';
 const LANG = document.documentElement.lang || 'en';
 const S = {
   es: {"roll": "Tirar los dados", "your_roll": "Tu turno: tira los dados", "your_move": "Tu turno: mueve tus fichas", "pick": "Elige adónde ir", "cpu": "La computadora está pensando…", "cpu_moved": "La computadora ha jugado: {d}", "no_moves": "No hay jugadas: pasa el turno", "cpu_no_moves": "La computadora no tiene jugadas", "win": "¡Has ganado! 🎉", "lose": "Ha ganado la computadora", "mars": " Mars: ¡victoria doble!", "undo": "Deshacer", "you": "Tú", "cpu_name": "Computadora", "pips": "Puntos", "off": "Sacadas", "wins": "Victorias", "losses": "Derrotas", "first_you": "Empiezas tú", "first_cpu": "Empieza la computadora", "bar": "Barra", "home": "tu casa", "help_long": "Tus fichas salen de la cabeza arriba a la derecha y avanzan en sentido antihorario: a la izquierda, abajo y a la derecha, hasta tu casa abajo a la derecha.", "help_short": "Tus fichas avanzan en sentido antihorario hasta tu casa abajo a la derecha. Una ficha sola del rival se puede comer.", "tap": "Toca una ficha y luego un punto resaltado"},
@@ -20,12 +20,18 @@ const S = {
     help_short: 'You play White. Checkers move anticlockwise to your home at the bottom right. A lone enemy checker can be hit.',
     tap: 'Tap a checker, then a highlighted point' },
 }[['ru', 'es', 'fr', 'de'].includes(LANG) ? LANG : 'en'];
+Object.assign(S, {"es": {"p1": "Jugador 1", "p2": "Jugador 2", "l_roll": "{p}: tira los dados", "l_move": "{p}: mueve tus fichas", "l_win": "¡Gana {p}! 🎉", "l_first": "Empieza {p}", "l_help": "Jugad por turnos: tirad los dados y moved. Se resaltan las fichas del jugador al que le toca.", "home1": "casa 1", "home2": "casa 2"}, "fr": {"p1": "Joueur 1", "p2": "Joueur 2", "l_roll": "{p} : lancez les dés", "l_move": "{p} : déplacez vos dames", "l_win": "{p} gagne ! 🎉", "l_first": "{p} commence", "l_help": "Jouez à tour de rôle : lancez les dés, puis déplacez. Les dames du joueur au trait sont surlignées.", "home1": "jan 1", "home2": "jan 2"}, "de": {"p1": "Spieler 1", "p2": "Spieler 2", "l_roll": "{p}: würfle", "l_move": "{p}: ziehe deine Steine", "l_win": "{p} gewinnt! 🎉", "l_first": "{p} fängt an", "l_help": "Zieht abwechselnd: würfeln, dann ziehen. Die Steine des Spielers am Zug sind markiert.", "home1": "Heim 1", "home2": "Heim 2"}, "ru": {"p1": "Игрок 1", "p2": "Игрок 2", "l_roll": "{p}: бросьте кубики", "l_move": "{p}: передвиньте шашки", "l_win": "{p} выиграл! 🎉", "l_first": "Первым ходит {p}", "l_help": "Ходите по очереди: бросьте кубики, потом передвиньте шашки. Подсвечены шашки того, чей сейчас ход.", "home1": "дом 1", "home2": "дом 2"}, "en": {"p1": "Player 1", "p2": "Player 2", "l_roll": "{p}: roll the dice", "l_move": "{p}: move your checkers", "l_win": "{p} wins! 🎉", "l_first": "{p} moves first", "l_help": "Take turns: roll the dice, then move. The checkers of the player to move are highlighted.", "home1": "home 1", "home2": "home 2"}}[['ru', 'es', 'fr', 'de'].includes(LANG) ? LANG : 'en']);
 const fmt = (s, o) => s.replace(/\{(\w+)\}/g, (_, k) => o[k]);
 
 let g = null, level = prefs.get('nbLevel', 2), busy = false, msg = '';
 let turnStart = null, done = [], sel = null, fullBest = 0;
-const score = prefs.get('nbScore-' + V, { w: 0, l: 0 });
-const HUMAN = 0;
+let score = prefs.get('nbScore-' + V, { w: 0, l: 0 });
+let score2 = prefs.get('nbScore2-' + V, [0, 0]); // two players on one device: wins of player 1 and player 2
+const HUMAN = 0; // against the computer the person plays side 0 (drawn at the bottom)
+let local = pageOpp() === 'human'; // two people take turns on one device
+const actor = () => (local ? g.turn : HUMAN); // the side whose checkers the person moves now
+const humansTurn = () => local || g.turn === HUMAN;
+const pname = (side) => `<i class="nb-dot ${side ? 'b' : 'w'}"></i> ${side ? S.p2 : S.p1}`;
 const THEMES = { board: ['classic', 'oak', 'felt', 'night'], ck: ['classic', 'ivory', 'pearl', 'redblue'] };
 let theme = prefs.get('nbTheme', { board: 'classic', ck: 'classic' });
 let gameId = 0;
@@ -176,7 +182,7 @@ function render() {
   const H = u * 10.2;
   board.style.height = H + 'px';
   const r = u * 0.46;
-  const steps = !busy && g.turn === HUMAN && !g.over ? nextSteps() : [];
+  const steps = !busy && humansTurn() && !g.over ? nextSteps() : [];
   const srcs = new Set(steps.map((s) => s.from));
   const dests = sel !== null ? steps.filter((s) => s.from === sel) : [];
   const destSet = new Set(dests.map((s) => s.to));
@@ -189,30 +195,30 @@ function render() {
   for (let a = 0; a < 24; a++) {
     const top = a >= 12, c = colOf(a);
     const dark = (c + (top ? 0 : 1)) % 2 === 0;
-    out.push(`<div class="nb-pt${top ? ' up' : ''}${dark ? ' dk' : ''}${destSet.has(N.pathOf(V, HUMAN, a)) ? ' dest' : ''}" data-a="${a}" style="left:${X(c)}px;width:${u}px;height:${u * 4.3}px;${top ? 'top:' + pad + 'px' : 'bottom:' + pad + 'px'}"></div>`);
+    out.push(`<div class="nb-pt${top ? ' up' : ''}${dark ? ' dk' : ''}${destSet.has(N.pathOf(V, actor(), a)) ? ' dest' : ''}" data-a="${a}" style="left:${X(c)}px;width:${u}px;height:${u * 4.3}px;${top ? 'top:' + pad + 'px' : 'bottom:' + pad + 'px'}"></div>`);
     // a full-height tap zone over the whole half-column, so a finger does not have to hit the triangle exactly
     out.push(`<div class="nb-hit" data-a="${a}" style="left:${X(c)}px;width:${u}px;height:${H / 2 - pad}px;${top ? 'top:' + pad + 'px' : 'bottom:' + pad + 'px'}"></div>`);
     const x = g.board[a];
     if (!x.n) continue;
     const cnt = Math.min(x.n, 8), gap = x.n > 5 ? (u * 4.2 - 2 * r) / (cnt - 1) : 2 * r;
     const myPath = N.pathOf(V, x.s, a);
-    const canPick = x.s === HUMAN && srcs.has(myPath);
+    const canPick = x.s === actor() && srcs.has(myPath);
     for (let k = 0; k < cnt; k++) {
       const cy = top ? pad + r + k * Math.min(gap, 2 * r) : H - pad - r - k * Math.min(gap, 2 * r);
       const isTop = k === cnt - 1;
-      out.push(`<div class="nb-ck ${x.s ? 'b' : 'w'}${isTop && canPick ? ' can' : ''}${isTop && sel === myPath && x.s === HUMAN ? ' sel' : ''}" data-a="${a}" style="left:${X(c) + u / 2 - r}px;top:${cy - r}px;width:${2 * r}px;height:${2 * r}px">${isTop && x.n > 5 ? x.n : ''}</div>`);
+      out.push(`<div class="nb-ck ${x.s ? 'b' : 'w'}${isTop && canPick ? ' can' : ''}${isTop && sel === myPath && x.s === actor() ? ' sel' : ''}" data-a="${a}" style="left:${X(c) + u / 2 - r}px;top:${cy - r}px;width:${2 * r}px;height:${2 * r}px">${isTop && x.n > 5 ? x.n : ''}</div>`);
     }
   }
   // the human's home: path 18..23
-  { const as = [18, 23].map((p) => N.absOf(V, HUMAN, p)); const cs = as.map(colOf); const top = as[0] >= 12;
+  for (const hs of local ? [0, 1] : [HUMAN]) { const as = [18, 23].map((p) => N.absOf(V, hs, p)); const cs = as.map(colOf); const top = as[0] >= 12;
     const x0 = X(Math.min(...cs)), x1 = X(Math.max(...cs)) + u;
-    out.push(`<div class="nb-home" style="left:${x0}px;width:${x1 - x0}px;${top ? 'top:' + pad : 'bottom:' + pad}px;height:${u * 4.45}px"><span style="${top ? 'bottom:-18px' : 'top:-18px'};left:auto;right:2px;transform:none">${S.home}</span></div>`); }
+    out.push(`<div class="nb-home" style="left:${x0}px;width:${x1 - x0}px;${top ? 'top:' + pad : 'bottom:' + pad}px;height:${u * 4.45}px"><span style="${top ? 'bottom:-18px' : 'top:-18px'};left:auto;right:2px;transform:none">${local ? (hs ? S.home2 : S.home1) : S.home}</span></div>`); }
   // bar
   out.push(`<div class="nb-bar" data-bar="0" style="left:${X(6)}px;width:${u}px;top:${pad}px;height:${H - 2 * pad}px"></div>`);
   for (const side of [0, 1]) {
     for (let k = 0; k < g.bar[side]; k++) {
       const cy = side === HUMAN ? H / 2 + r * 1.3 + k * r * 0.8 : H / 2 - r * 1.3 - k * r * 0.8;
-      out.push(`<div class="nb-ck ${side ? 'b' : 'w'}${side === HUMAN && srcs.has(N.BAR) && k === g.bar[side] - 1 ? ' can' : ''}${side === HUMAN && sel === N.BAR ? ' sel' : ''}" data-bar="${side}" style="left:${X(6) + u / 2 - r}px;top:${cy - r}px;width:${2 * r}px;height:${2 * r}px"></div>`);
+      out.push(`<div class="nb-ck ${side ? 'b' : 'w'}${side === actor() && srcs.has(N.BAR) && k === g.bar[side] - 1 ? ' can' : ''}${side === actor() && sel === N.BAR ? ' sel' : ''}" data-bar="${side}" style="left:${X(6) + u / 2 - r}px;top:${cy - r}px;width:${2 * r}px;height:${2 * r}px"></div>`);
     }
   }
   // off trays
@@ -220,7 +226,7 @@ function render() {
   for (const side of [0, 1]) {
     const homeTop = N.absOf(V, side, 23) >= 12;
     const ty = homeTop ? pad : H / 2 + u * 0.3, th = H / 2 - pad - u * 0.3;
-    out.push(`<div class="nb-off${side === HUMAN && destSet.has(N.OFF) ? ' dest' : ''}" data-off="${side}" style="left:${ox}px;width:${ow}px;top:${ty}px;height:${th}px">${Array.from({ length: g.off[side] }, () => `<i class="${side ? 'b' : 'w'}"></i>`).join('')}</div>`);
+    out.push(`<div class="nb-off${side === actor() && destSet.has(N.OFF) ? ' dest' : ''}" data-off="${side}" style="left:${ox}px;width:${ow}px;top:${ty}px;height:${th}px">${Array.from({ length: g.off[side] }, () => `<i class="${side ? 'b' : 'w'}"></i>`).join('')}</div>`);
   }
   // dice
   if (g.dice.length) {
@@ -234,17 +240,23 @@ function render() {
   geo = { u, pad, H, r, X, ox, ow };
   // panel
   const st = $('#playStatus');
-  if (g.over) st.textContent = (g.winner === HUMAN ? S.win : S.lose) + (g.mars ? S.mars : '');
+  if (local) {
+    if (g.over) st.innerHTML = fmt(S.l_win, { p: pname(g.winner) }) + (g.mars ? S.mars : '');
+    else if (!g.dice.length) st.innerHTML = fmt(S.l_roll, { p: pname(g.turn) });
+    else st.innerHTML = sel !== null ? S.pick : fmt(S.l_move, { p: pname(g.turn) });
+  } else if (g.over) st.textContent = (g.winner === HUMAN ? S.win : S.lose) + (g.mars ? S.mars : '');
   else if (busy || g.turn !== HUMAN) st.textContent = S.cpu;
   else if (!g.dice.length) st.textContent = S.your_roll;
   else st.textContent = sel !== null ? S.pick : S.your_move;
-  $('#nbMsg').textContent = msg || (g.turn === HUMAN && g.dice.length && !busy && !g.over ? S.tap : '');
-  const help = $('#nbHelp'); if (help) help.textContent = V === 'long' ? S.help_long : S.help_short;
-  $('#rollBtn').hidden = !(g.turn === HUMAN && !g.dice.length && !g.over && !busy);
-  $('#undoBtn').hidden = !(g.turn === HUMAN && done.length && !busy);
+  $('#nbMsg').textContent = msg || (humansTurn() && g.dice.length && !busy && !g.over ? S.tap : '');
+  const help = $('#nbHelp'); if (help) help.textContent = local ? S.l_help : V === 'long' ? S.help_long : S.help_short;
+  $('#rollBtn').hidden = !(humansTurn() && !g.dice.length && !g.over && !busy);
+  $('#undoBtn').hidden = !(humansTurn() && done.length && !busy);
   $('#pipW').textContent = N.pips(g, 0); $('#pipB').textContent = N.pips(g, 1);
   $('#offW').textContent = g.off[0]; $('#offB').textContent = g.off[1];
-  $('#score').innerHTML = `${S.wins}: <b>${score.w}</b> · ${S.losses}: <b>${score.l}</b>`;
+  $('#score').innerHTML = local ? `${S.p1}: <b>${score2[0]}</b> · ${S.p2}: <b>${score2[1]}</b>` : `${S.wins}: <b>${score.w}</b> · ${S.losses}: <b>${score.l}</b>`;
+  const rows = $$('.nb-tab tr');
+  if (rows.length > 2) { rows[1].cells[0].innerHTML = `<i class="nb-dot w"></i> ${local ? S.p1 : S.you}`; rows[2].cells[0].innerHTML = `<i class="nb-dot b"></i> ${local ? S.p2 : S.cpu_name}`; }
 }
 
 function pipsHtml(d) {
@@ -254,7 +266,7 @@ function pipsHtml(d) {
 
 // ---------- flow ----------
 function humanRoll() {
-  if (busy || g.turn !== HUMAN || g.dice.length || g.over) return;
+  if (busy || !humansTurn() || g.dice.length || g.over) return;
   N.roll(g);
   sound('move');
   beginTurn();
@@ -265,27 +277,32 @@ function beginTurn() {
   turnStart = N.clone(g); done = []; sel = null;
   fullBest = N.turns(g).best;
   if (!fullBest) {
-    msg = g.turn === HUMAN ? S.no_moves : S.cpu_no_moves;
+    msg = humansTurn() ? S.no_moves : S.cpu_no_moves;
     render();
     later(() => { N.endTurn(g); afterTurn(); }, 1300);
     return;
   }
   msg = '';
   render();
-  if (g.turn !== HUMAN) cpuMove();
+  if (!humansTurn()) cpuMove();
 }
 
 function humanStep(s) {
   done.push(s); sel = null;
-  stepAnimated(HUMAN, s);
+  stepAnimated(g.turn, s);
   sound(s.hit ? 'capture' : 'move');
   // stepAnimated has already drawn the board; drawing again here would cut the animation short
   if (done.length === fullBest || !g.left.length) later(() => { N.endTurn(g); afterTurn(); }, 480);
 }
 
 function afterTurn() {
-  if (g.over) { if (g.winner === HUMAN) { score.w += g.mars ? 2 : 1; setTimeout(celebrate, 300); } else score.l += g.mars ? 2 : 1; prefs.set('nbScore-' + V, score); sound('end'); render(); return; }
-  if (g.turn !== HUMAN) { busy = true; render(); later(() => { busy = false; N.roll(g); beginTurn(); animateDice(); }, 500); }
+  done = []; sel = null; // the finished turn can no longer be undone
+  if (g.over) {
+    if (local) { score2[g.winner] += g.mars ? 2 : 1; prefs.set('nbScore2-' + V, score2); setTimeout(celebrate, 300); }
+    else { if (g.winner === HUMAN) { score.w += g.mars ? 2 : 1; setTimeout(celebrate, 300); } else score.l += g.mars ? 2 : 1; prefs.set('nbScore-' + V, score); }
+    sound('end'); render(); return;
+  }
+  if (!humansTurn()) { busy = true; render(); later(() => { busy = false; N.roll(g); beginTurn(); animateDice(); }, 500); }
   else render();
 }
 
@@ -305,7 +322,7 @@ function cpuMove() {
 }
 
 board.addEventListener('click', (e) => {
-  if (busy || g.over || g.turn !== HUMAN) return;
+  if (busy || g.over || !humansTurn()) return;
   if (!g.dice.length) { humanRoll(); return; }
   const steps = nextSteps();
   const t = e.target.closest('[data-a], [data-bar], [data-off]');
@@ -313,7 +330,7 @@ board.addEventListener('click', (e) => {
   let path = null;
   if (t.dataset.bar !== undefined) path = N.BAR;
   else if (t.dataset.off !== undefined) path = N.OFF;
-  else path = N.pathOf(V, HUMAN, +t.dataset.a);
+  else path = N.pathOf(V, g.turn, +t.dataset.a);
   // a destination?
   if (sel !== null) {
     const s = steps.find((x) => x.from === sel && x.to === path);
@@ -330,7 +347,7 @@ board.addEventListener('click', (e) => {
 $('#rollBtn').textContent = S.roll;
 $('#undoBtn').textContent = S.undo;
 $('#rollBtn').onclick = humanRoll;
-$('#undoBtn').onclick = () => { if (!done.length) return; const keep = done.slice(0, -1); g = N.clone(turnStart); done = []; for (const s of keep) { N.applyStep(g, HUMAN, s); done.push(s); } sel = null; render(); };
+$('#undoBtn').onclick = () => { if (!done.length) return; const keep = done.slice(0, -1); g = N.clone(turnStart); done = []; for (const s of keep) { N.applyStep(g, g.turn, s); done.push(s); } sel = null; render(); };
 
 function newGame() {
   gameId++;
@@ -340,11 +357,24 @@ function newGame() {
   let a, b;
   do { a = 1 + Math.floor(Math.random() * 6); b = 1 + Math.floor(Math.random() * 6); } while (a === b);
   g.turn = a > b ? HUMAN : 1;
-  msg = g.turn === HUMAN ? S.first_you : S.first_cpu;
+  msg = local ? fmt(S.l_first, { p: g.turn ? S.p2 : S.p1 }) : g.turn === HUMAN ? S.first_you : S.first_cpu;
   render();
-  if (g.turn !== HUMAN) { busy = true; render(); later(() => { busy = false; N.roll(g); beginTurn(); animateDice(); }, 700); }
+  if (!humansTurn()) { busy = true; render(); later(() => { busy = false; N.roll(g); beginTurn(); animateDice(); }, 700); }
 }
 $('#newGame').onclick = newGame;
+// computer or two players on one device
+const oppApply = oppSwitch(local ? 'human' : 'cpu', (v) => { local = v === 'human'; newGame(); });
+// long or short nardy (only on the page that offers both)
+function setVariant(v) {
+  V = v === 'long' ? 'long' : 'short';
+  document.body.dataset.variant = V;
+  score = prefs.get('nbScore-' + V, { w: 0, l: 0 }); score2 = prefs.get('nbScore2-' + V, [0, 0]);
+  $$('[data-variant-pick]').forEach((b) => { const on = b.dataset.variantPick === V; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
+}
+if ($('[data-variant-pick]')) {
+  setVariant(prefs.get('nbVariant2', V));
+  $$('[data-variant-pick]').forEach((b) => b.addEventListener('click', () => { if (b.dataset.variantPick === V) return; setVariant(b.dataset.variantPick); prefs.set('nbVariant2', V); newGame(); }));
+}
 $$('[data-level]').forEach((b) => {
   b.classList.toggle('on', +b.dataset.level === level);
   b.onclick = () => { level = +b.dataset.level; prefs.set('nbLevel', level); $$('[data-level]').forEach((x) => x.classList.toggle('on', x === b)); };
@@ -354,8 +384,10 @@ window.addEventListener('resize', () => g && render());
 // keep the game when the language is switched or the page is reloaded
 const saved = keepGame(() => {
   if (!g || g.over) return null;
-  return g.dice.length && turnStart ? { base: turnStart, done: g.turn === HUMAN ? done : [] } : { base: g, done: [] };
+  return g.dice.length && turnStart ? { base: turnStart, done: humansTurn() ? done : [], local } : { base: g, done: [], local };
 });
+if (saved && saved.base && $('[data-variant-pick]') && (saved.base.v === 'long' || saved.base.v === 'short')) setVariant(saved.base.v);
+if (saved && typeof saved.local === 'boolean') { local = saved.local; oppApply(local ? 'human' : 'cpu'); }
 const savedOk = saved && saved.base && saved.base.v === V && Array.isArray(saved.base.board) && saved.base.board.length === 24
   && Array.isArray(saved.base.dice) && Array.isArray(saved.base.left) && (saved.base.turn === 0 || saved.base.turn === 1);
 if (savedOk) {
@@ -363,12 +395,12 @@ if (savedOk) {
   g = saved.base; busy = false; sel = null; done = []; msg = '';
   if (g.dice.length) {
     beginTurn();
-    if (g.turn === HUMAN) {
-      try { for (const st of saved.done || []) { N.applyStep(g, HUMAN, st); done.push(st); } }
+    if (humansTurn()) {
+      try { for (const st of saved.done || []) { N.applyStep(g, g.turn, st); done.push(st); } }
       catch { g = N.clone(turnStart); done = []; }
       render();
       if (done.length && (done.length === fullBest || !g.left.length)) later(() => { N.endTurn(g); afterTurn(); }, 480);
     }
-  } else if (g.turn !== HUMAN) { busy = true; render(); later(() => { busy = false; N.roll(g); beginTurn(); animateDice(); }, 700); }
+  } else if (!humansTurn()) { busy = true; render(); later(() => { busy = false; N.roll(g); beginTurn(); animateDice(); }, 700); }
   else render();
 } else newGame();

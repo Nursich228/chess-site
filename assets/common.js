@@ -165,6 +165,22 @@ export function onboard() {
 }
 
 
+// ---- opponent switch on play pages: the computer or two players taking turns on one device ----
+// Buttons: button[data-opp="cpu|human"]; elements marked data-cpu-only / data-human-only are shown for that mode only.
+export function oppSwitch(initial, onChange) {
+  const btns = $$('button[data-opp]');
+  const apply = (v) => {
+    btns.forEach((b) => { const on = b.dataset.opp === v; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
+    $$('[data-cpu-only]').forEach((el) => { el.hidden = v === 'human'; });
+    $$('[data-human-only]').forEach((el) => { el.hidden = v !== 'human'; });
+    document.body.classList.toggle('vs-human', v === 'human');
+  };
+  btns.forEach((b) => b.addEventListener('click', () => { if (b.classList.contains('on')) return; apply(b.dataset.opp); onChange(b.dataset.opp); }));
+  apply(initial);
+  return apply;
+}
+export const pageOpp = () => (document.body.dataset.opp === 'human' ? 'human' : 'cpu');
+
 // ---- keep the game in progress when the page is left: language switch, reload, going to another page and back ----
 // The key is the page without its language folder, so /ru/play.html and /play.html share one saved game.
 const GAME_KEY = 'cpt-game:' + location.pathname.replace(/^\/(ru|es|fr|de)(?=\/)/, '').replace(/(\.html|\/index\.html|\/)$/, '') + (document.body.dataset.tool || '');

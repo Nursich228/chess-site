@@ -1,7 +1,7 @@
 import { Chess } from './chess.js';
 import { Board } from './board.js';
 import { Engine } from './engine.js';
-import { T, $, $$, sound, toast, copyText, prefs, onboard, keepGame } from './common.js';
+import { T, $, $$, sound, toast, copyText, prefs, onboard, keepGame, oppSwitch, pageOpp } from './common.js';
 
 const MODE = document.body.dataset.tool; // analyze | best | play | import
 const BASE = new URL('./', import.meta.url).href;
@@ -15,7 +15,7 @@ let ply = 0;
 let analysisToken = 0;
 let lastLines = [];
 let reviewing = false;
-let playState = { color: 'w', level: 3, thinking: false, over: false };
+let playState = { color: 'w', level: 3, thinking: false, over: false, opp: pageOpp(), flip: prefs.get('autoFlip', true) };
 let freeFen = null; // FEN of a free-setup position the engine can't analyse
 
 const fig = (san) => san.replace(/[KQRBN]/g, (c) => FIG[c]);
@@ -31,7 +31,7 @@ const board = new Board($('#board'), {
     const g = cur();
     const p = g.get(sq);
     if (!p || p.color !== g.turn()) return false;
-    if (MODE === 'play') return view === null && !playState.thinking && !playState.over && g.turn() === playState.color;
+    if (MODE === 'play') return view === null && !playState.thinking && !playState.over && (playState.opp === 'human' || g.turn() === playState.color);
     return true;
   },
   targets: (sq) => cur().moves({ square: sq, verbose: true }).map((m) => m.to),
@@ -756,6 +756,12 @@ async function playTurn() {
   const g = cur();
   playState.over = g.isGameOver();
   if (playState.over) { setPlayStatus($('#status').textContent); setEvalBar(null); return; }
+  if (playState.opp === 'human') { // two players on one device: no engine, the board turns to the side to move
+    setPlayStatus(g.turn() === 'w' ? T.white_to_move : T.black_to_move);
+    const st = $('#status'); if (st) st.textContent = '';
+    if (playState.flip) flipSoon(g.turn());
+    return;
+  }
   if (g.turn() === playState.color) { setPlayStatus(T.your_move); return; }
   playState.thinking = true;
   setPlayStatus(T.computer_thinking);
@@ -771,11 +777,23 @@ async function playTurn() {
     pushMove({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] });
   }
 }
+let flipTimer = null;
+function flipSoon(turn) {
+  clearTimeout(flipTimer);
+  const want = turn === 'w' ? 'white' : 'black';
+  if (board.opts.orientation === want) return;
+  const at = ply;
+  // a short pause, so the player sees the move land before the board turns
+  flipTimer = setTimeout(() => {
+    if (ply === at && view === null && playState.opp === 'human' && playState.flip) board.setOrientation(want);
+  }, hist.length > 1 ? 450 : 0);
+}
 function newGame() {
   analysisToken++;
   engine.stop();
+  clearTimeout(flipTimer);
   const c = prefs.get('playColor', 'w');
-  playState.color = c === 'r' ? (Math.random() < 0.5 ? 'w' : 'b') : c;
+  playState.color = playState.opp === 'human' ? 'w' : c === 'r' ? (Math.random() < 0.5 ? 'w' : 'b') : c;
   playState.thinking = false;
   board.setOrientation(playState.color === 'w' ? 'white' : 'black');
   hist = [{ fen: START }]; ply = 0; view = null;
@@ -786,7 +804,7 @@ function playUndo() {
   analysisToken++;
   engine.stop();
   playState.thinking = false;
-  let back = cur().turn() === playState.color ? 2 : 1;
+  let back = playState.opp === 'human' ? 1 : cur().turn() === playState.color ? 2 : 1;
   ply = Math.max(0, ply - back);
   hist = hist.slice(0, ply + 1);
   refresh();
@@ -802,6 +820,12 @@ if (MODE === 'play') {
     b.onclick = () => { prefs.set('playColor', b.dataset.color); $$('[data-color]').forEach((x) => x.classList.toggle('on', x === b)); newGame(); };
   });
   $('#newGame').onclick = newGame;
+  var oppApply = oppSwitch(playState.opp, (v) => { playState.opp = v; newGame(); });
+  const flipBox = $('#autoFlip');
+  if (flipBox) {
+    flipBox.checked = playState.flip;
+    flipBox.onchange = () => { playState.flip = flipBox.checked; prefs.set('autoFlip', playState.flip); if (playState.flip) flipSoon(cur().turn()); };
+  }
   $('#hintBtn').onclick = async () => {
     if (playState.thinking || playState.over) return;
     if (view !== null) goTo(ply);
@@ -948,13 +972,15 @@ if (playBest) playBest.onclick = () => {
 const params = new URLSearchParams(location.search);
 if (MODE === 'analyze' || MODE === 'best') setTimeout(onboard, 600);
 const saved = keepGame(() => (hist.length > 1 || hist[0].fen !== START)
-  ? { hist, ply, orient: board.opts.orientation, color: playState.color } : null);
+  ? { hist, ply, orient: board.opts.orientation, color: playState.color, opp: playState.opp } : null);
 const okSaved = saved && Array.isArray(saved.hist) && saved.hist.length && saved.hist.every((h) => h && typeof h.fen === 'string');
 if (okSaved && !params.get('fen') && !params.get('pgn')) {
   hist = saved.hist; ply = Math.min(Math.max(0, saved.ply | 0), hist.length - 1);
   if (MODE === 'play') {
     playState.color = saved.color === 'b' ? 'b' : 'w';
-    board.setOrientation(playState.color === 'w' ? 'white' : 'black');
+    if (saved.opp === 'human' || saved.opp === 'cpu') { playState.opp = saved.opp; if (oppApply) oppApply(playState.opp); }
+    if (playState.opp === 'human') board.setOrientation(saved.orient === 'black' ? 'black' : 'white');
+    else board.setOrientation(playState.color === 'w' ? 'white' : 'black');
   } else if (saved.orient) board.setOrientation(saved.orient === 'black' ? 'black' : 'white');
   refresh();
 }

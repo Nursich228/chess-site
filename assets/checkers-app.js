@@ -1,6 +1,6 @@
 import * as C from './checkers-engine.js';
 import { Board } from './board.js';
-import { T, $, $$, sound, toast, copyText, prefs, onboard, keepGame } from './common.js';
+import { T, $, $$, sound, toast, copyText, prefs, onboard, keepGame, oppSwitch, pageOpp } from './common.js';
 
 const MODE = document.body.dataset.tool; // checkers | checkers-play | giveaway-play
 const PLAY = MODE.endsWith('-play');
@@ -36,7 +36,7 @@ let hist = [{ board: C.startBoard(), side: 1 }];
 let ply = 0;
 let lastLines = [];
 let editing = false, editBoard = null, editTool = 1, editSide = 1;
-const play = { color: 1, level: 3, thinking: false, over: false };
+const play = { color: 1, level: 3, thinking: false, over: false, opp: pageOpp(), flip: prefs.get('autoFlip', true) };
 
 const cur = () => hist[ply];
 let view = null; // play mode: index of an earlier position being looked at (null = live game)
@@ -56,7 +56,7 @@ const boardUi = new Board($('#board'), {
     const { board, side } = cur();
     const p = board[C.sqIndex(sq)];
     if (!p || Math.sign(p) !== side) return false;
-    if (PLAY) return view === null && !play.thinking && !play.over && side === play.color;
+    if (PLAY) return view === null && !play.thinking && !play.over && (play.opp === 'human' || side === play.color);
     return true;
   },
   targets: (sq) => [...new Set(legalFrom(sq).map((m) => C.sqName(m.to)))],
@@ -392,6 +392,12 @@ function playTurn() {
   const { board, side } = cur();
   play.over = C.generateMoves(board, side).length === 0;
   if (play.over) { setPlayStatus($('#status').textContent); return; }
+  if (play.opp === 'human') { // two players on one device
+    setPlayStatus(side === 1 ? T.white_to_move : T.black_to_move);
+    const st = $('#status'); if (st) st.textContent = '';
+    if (play.flip) flipSoon(side);
+    return;
+  }
   if (side === play.color) { setPlayStatus(T.your_move); return; }
   play.thinking = true;
   setPlayStatus(T.computer_thinking);
@@ -406,10 +412,21 @@ function playTurn() {
     setTimeout(() => { if (cur() === snapshot) pushMove(pick.move); }, Math.max(0, 350 - (Date.now() - started)));
   });
 }
+let flipTimer = null;
+function flipSoon(side) {
+  clearTimeout(flipTimer);
+  const want = side === 1 ? 'white' : 'black';
+  if (boardUi.opts.orientation === want) return;
+  const at = ply;
+  flipTimer = setTimeout(() => {
+    if (ply === at && view === null && play.opp === 'human' && play.flip) boardUi.setOrientation(want);
+  }, hist.length > 1 ? 450 : 0);
+}
 function newGame() {
   stopThinking();
+  clearTimeout(flipTimer);
   const c = prefs.get(PK + 'Color', 1);
-  play.color = c === 0 ? (Math.random() < 0.5 ? 1 : -1) : c;
+  play.color = play.opp === 'human' ? 1 : c === 0 ? (Math.random() < 0.5 ? 1 : -1) : c;
   play.thinking = false;
   boardUi.setOrientation(play.color === 1 ? 'white' : 'black');
   hist = [{ board: C.startBoard(), side: 1 }]; ply = 0; view = null;
@@ -419,13 +436,13 @@ function playUndo() {
   stopThinking();
   view = null;
   play.thinking = false;
-  const back = cur().side === play.color ? 2 : 1;
+  const back = play.opp === 'human' ? 1 : cur().side === play.color ? 2 : 1;
   ply = Math.max(0, ply - back);
   hist = hist.slice(0, ply + 1);
   refresh();
 }
 // keep the game when the language is switched or the page is reloaded
-const saved = keepGame(() => (hist.length > 1 ? { hist, ply, color: play.color, orient: boardUi.opts.orientation } : null));
+const saved = keepGame(() => (hist.length > 1 ? { hist, ply, color: play.color, orient: boardUi.opts.orientation, opp: play.opp } : null));
 const savedOk = saved && Array.isArray(saved.hist) && saved.hist.length > 1 && saved.hist.every((h) => h && Array.isArray(h.board) && h.board.length === hist[0].board.length && (h.side === 1 || h.side === -1));
 if (PLAY) {
   play.level = prefs.get(PK + 'Level', 3);
@@ -439,6 +456,12 @@ if (PLAY) {
     b.onclick = () => { prefs.set(PK + 'Color', val); $$('[data-color]').forEach((x) => x.classList.toggle('on', x === b)); newGame(); };
   });
   $('#newGame').onclick = newGame;
+  var oppApply = oppSwitch(play.opp, (v) => { play.opp = v; newGame(); });
+  const flipBox = $('#autoFlip');
+  if (flipBox) {
+    flipBox.checked = play.flip;
+    flipBox.onchange = () => { play.flip = flipBox.checked; prefs.set('autoFlip', play.flip); if (play.flip) flipSoon(cur().side); };
+  }
   $('#hintBtn').onclick = () => {
     if (play.thinking || play.over) return;
     if (view !== null) goTo(ply);
@@ -451,7 +474,8 @@ if (PLAY) {
   };
   if (savedOk) {
     play.color = saved.color === -1 ? -1 : 1;
-    boardUi.setOrientation(play.color === 1 ? 'white' : 'black');
+    if (saved.opp === 'human' || saved.opp === 'cpu') { play.opp = saved.opp; oppApply(play.opp); }
+    boardUi.setOrientation(play.opp === 'human' ? (saved.orient === 'black' ? 'black' : 'white') : play.color === 1 ? 'white' : 'black');
     hist = saved.hist; ply = Math.min(saved.ply | 0, hist.length - 1);
     refresh();
   } else newGame();
