@@ -62,6 +62,20 @@ export class Board {
   }
 
   setOrientation(o) { this.opts.orientation = o; this.layout(); }
+  // Turn the whole board (pieces too) by quarter turns, like turning a real board on the table.
+  // CSS keeps a running angle so the animation always takes the short way round.
+  setRotation(deg) {
+    const want = ((Math.round(deg / 90) * 90) % 360 + 360) % 360;
+    const cur = this.rot || 0;
+    let delta = want - cur;
+    if (delta > 180) delta -= 360;
+    if (delta <= -180) delta += 360;
+    this.rot = want;
+    this.rotCss = (this.rotCss || 0) + delta;
+    this.el.style.setProperty('--board-rot', this.rotCss + 'deg');
+    this.el.classList.toggle('rotated', want !== 0);
+  }
+  rotate90() { this.setRotation((this.rot || 0) + 90); }
   flip() { this.setOrientation(this.opts.orientation === 'white' ? 'black' : 'white'); }
 
   setPosition(pos) { this.position = Object.assign({}, pos); this.selected = null; this.render(); }

@@ -19,20 +19,34 @@ function applyTheme() {
 applyTheme();
 
 // ---- sound ----
+// Phones allow audio only after a "full" tap (touchend/click/keydown). A context first made on pointerdown stays
+// suspended for good, so the context is made and resumed on the first such gesture, and resumed again before each sound.
 let actx = null;
+export function audioCtx() {
+  try {
+    actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+    if (actx.state === 'suspended') actx.resume();
+  } catch { actx = null; }
+  return actx;
+}
+const unlockAudio = () => {
+  const a = audioCtx();
+  if (a && a.state === 'running') ['touchend', 'click', 'keydown'].forEach((ev) => document.removeEventListener(ev, unlockAudio, true));
+};
+['touchend', 'click', 'keydown'].forEach((ev) => document.addEventListener(ev, unlockAudio, true));
 export function sound(kind = 'move') {
   if (!store.get('sound', true)) return;
   try {
-    actx = actx || new (window.AudioContext || window.webkitAudioContext)();
-    const o = actx.createOscillator(), g = actx.createGain();
+    const a = audioCtx(); if (!a) return;
+    const o = a.createOscillator(), g = a.createGain();
     const f = { move: 520, capture: 330, check: 760, end: 220 }[kind] || 520;
     o.type = kind === 'capture' ? 'triangle' : 'sine';
     o.frequency.value = f;
-    g.gain.setValueAtTime(0.0001, actx.currentTime);
-    g.gain.exponentialRampToValueAtTime(0.18, actx.currentTime + 0.01);
-    g.gain.exponentialRampToValueAtTime(0.0001, actx.currentTime + (kind === 'end' ? 0.5 : 0.12));
-    o.connect(g).connect(actx.destination);
-    o.start(); o.stop(actx.currentTime + 0.55);
+    g.gain.setValueAtTime(0.0001, a.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.22, a.currentTime + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, a.currentTime + (kind === 'end' ? 0.5 : 0.12));
+    o.connect(g).connect(a.destination);
+    o.start(); o.stop(a.currentTime + 0.55);
   } catch { /* audio not available */ }
 }
 

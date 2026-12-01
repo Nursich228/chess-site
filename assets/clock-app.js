@@ -1,6 +1,6 @@
 // Chess clock: two halves, tap your half after your move. Fischer increment, pause, full-screen layout,
 // keeps the screen awake while running, and survives a language switch or reload (resumes paused).
-import { $, $$, sound, prefs, keepGame } from './common.js';
+import { $, $$, prefs, keepGame, audioCtx } from './common.js';
 
 const U = window.CLOCK_UI || {};
 const fmt = (s, o) => String(s || '').replace(/\{(\w+)\}/g, (_, k) => o[k]);
@@ -42,6 +42,28 @@ function chosen() {
 let st = null;          // { base, inc, left:[ms,ms], active:null|0|1, moves:[n,n], flag:null|0|1, running }
 let last = 0, raf = 0, lock = null;
 let soundOn = prefs.get('clockSound', true);
+
+// ---------- sounds: louder and sharper than move sounds, with their own on/off switch ----------
+// iPhone: the ring/silent switch mutes web sounds; while the clock runs with sound on we ask for "playback" (iOS 17+).
+const session = (type) => { try { if (navigator.audioSession) navigator.audioSession.type = type; } catch { /* not supported */ } };
+function beep(freq, dur, vol = 0.4, type = 'square', when = 0) {
+  if (!soundOn) return;
+  const a = audioCtx(); if (!a) return;
+  try {
+    const t = a.currentTime + when;
+    const o = a.createOscillator(), g = a.createGain();
+    o.type = type; o.frequency.setValueAtTime(freq, t);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol, t + 0.004);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g).connect(a.destination);
+    o.start(t); o.stop(t + dur + 0.03);
+  } catch { /* audio not available */ }
+}
+const sTap = () => { beep(1800, 0.045, 0.45, 'square'); beep(900, 0.06, 0.25, 'triangle', 0.01); if (navigator.vibrate) navigator.vibrate(12); };
+const sWarn = () => beep(1046, 0.16, 0.35, 'sine');
+const sTick = () => beep(1568, 0.07, 0.3, 'sine');
+const sFlag = () => { beep(784, 0.22, 0.5, 'sawtooth'); beep(523, 0.5, 0.5, 'sawtooth', 0.26); };
 const ov = $('#ckOverlay');
 const half = [$('#ckP0'), $('#ckP1')];
 const timeEl = [$('#ckT0'), $('#ckT1')];
@@ -54,14 +76,36 @@ function show(ms) {
   const s = Math.ceil(ms / 1000), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
   return h ? `${h}:${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}` : `${m}:${String(r).padStart(2, '0')}`;
 }
+// hue 130 (green) while more than 60 % is left, then down to 50 (yellow) at 30 %, then to 0 (red);
+// under 10 seconds always red
+function hueFor(k) {
+  const r = Math.min(1, st.left[k] / st.base);
+  if (st.left[k] < 10000) return 0;
+  if (r >= 0.6) return 130;
+  if (r >= 0.3) return 50 + (r - 0.3) / 0.3 * 80;
+  return r / 0.3 * 50;
+}
+function paint(k) {
+  const el = half[k];
+  if (st.flag === k) { el.style.background = ''; el.style.color = ''; return; }
+  const h = hueFor(k);
+  const live = st.active === k && st.running;
+  // the side whose clock runs is bright; a paused side keeps its colour, dimmed; the waiting side stays dark
+  if (live) { el.style.background = `hsl(${h.toFixed(0)} 72% 46%)`; el.style.color = h > 28 && h < 75 ? '#1b1405' : '#fff'; }
+  else if (st.active === k && st.flag === null) { el.style.background = `hsl(${h.toFixed(0)} 35% 32%)`; el.style.color = '#eef2f6'; }
+  else { el.style.background = ''; el.style.color = ''; }
+  // a thin bar along the edge shows how much time is left on the waiting side too
+  el.style.setProperty('--left', (Math.max(0, Math.min(1, st.left[k] / st.base)) * 100).toFixed(1) + '%');
+  el.style.setProperty('--bar', `hsl(${h.toFixed(0)} 72% 50%)`);
+}
 function draw() {
   if (!st) return;
   for (const k of [0, 1]) {
+    paint(k);
     timeEl[k].textContent = show(st.left[k]);
     movesEl[k].textContent = fmt(U.moves, { n: st.moves[k] });
     half[k].classList.toggle('on', st.active === k && st.running);
     half[k].classList.toggle('wait', st.active === k && !st.running && st.flag === null);
-    half[k].classList.toggle('low', st.left[k] < 20000 && st.flag === null);
     half[k].classList.toggle('flag', st.flag === k);
     half[k].setAttribute('aria-pressed', st.active === k && st.running ? 'true' : 'false');
     hintEl[k].textContent = st.flag === k ? U.flag : st.active === null ? (k === 1 ? U.tap_start : U.tap) : '';
@@ -76,38 +120,43 @@ function tick(now) {
   if (!st || !st.running) return;
   const dt = now - last; last = now;
   const a = st.active;
+  const before = st.left[a];
   st.left[a] -= dt;
   if (st.left[a] <= 0) {
     st.left[a] = 0; st.flag = a; st.running = false;
-    if (soundOn) sound('end');
+    sFlag();
     if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
-    releaseLock(); draw(); return;
+    releaseLock(); session('auto'); draw(); return;
   }
+  // a beep at 10 seconds left, then a short tick on each of the last five seconds
+  if (before > 10000 && st.left[a] <= 10000) sWarn();
+  else if (st.left[a] <= 5000 && Math.ceil(before / 1000) !== Math.ceil(st.left[a] / 1000)) sTick();
   draw();
   raf = requestAnimationFrame(tick);
 }
 function run() {
   if (!st || st.running || st.active === null || st.flag !== null) return;
   st.running = true; last = performance.now();
+  if (soundOn) session('playback');
   cancelAnimationFrame(raf); raf = requestAnimationFrame(tick);
   getLock(); draw();
 }
 function pause() {
   if (!st || !st.running) return;
   tick(performance.now());
-  st.running = false; cancelAnimationFrame(raf); releaseLock(); draw();
+  st.running = false; cancelAnimationFrame(raf); releaseLock(); session('auto'); draw();
 }
 // the player on side k has made a move and taps their half
 function press(k) {
   if (!st || st.flag !== null) return;
-  if (st.active === null) { st.active = 1 - k; run(); if (soundOn) sound('move'); return; }
+  if (st.active === null) { st.active = 1 - k; run(); sTap(); return; }
   if (st.active !== k) return;
   if (!st.running) { run(); return; }
   tick(performance.now());
   if (st.flag !== null) return;
   st.left[k] += st.inc; st.moves[k] += 1;
   st.active = 1 - k; last = performance.now();
-  if (soundOn) sound('move');
+  sTap();
   draw();
 }
 half.forEach((el, k) => el.addEventListener('pointerdown', (e) => { e.preventDefault(); press(k); }));
@@ -135,9 +184,9 @@ function fresh() {
   const c = chosen();
   st = { base: c.ms, inc: c.inc, left: [c.ms, c.ms], active: null, moves: [0, 0], flag: null, running: false };
 }
-$('#ckStart').addEventListener('click', () => { fresh(); open(); });
+$('#ckStart').addEventListener('click', () => { audioCtx(); fresh(); open(); });
 $('#ckPause').addEventListener('click', () => { if (!st) return; if (st.running) pause(); else run(); });
-$('#ckSound').addEventListener('click', () => { soundOn = !soundOn; prefs.set('clockSound', soundOn); draw(); });
+$('#ckSound').addEventListener('click', () => { soundOn = !soundOn; prefs.set('clockSound', soundOn); session(soundOn && st && st.running ? 'playback' : 'auto'); if (soundOn) sTap(); draw(); });
 $('#ckExit').addEventListener('click', close);
 const confirmBox = $('#ckConfirm');
 $('#ckReset').addEventListener('click', () => {

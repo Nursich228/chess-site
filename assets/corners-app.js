@@ -191,6 +191,7 @@ if (diagEl) { diagEl.checked = cfg.diag; diagEl.onchange = () => { cfg.diag = di
 $('#newGame').onclick = newGame;
 $$('[data-act="undo"]').forEach((b) => { b.onclick = undo; });
 $$('[data-act="flip"]').forEach((b) => { b.onclick = () => boardUi.flip(); });
+$$('[data-act="rot90"]').forEach((b) => { b.onclick = () => boardUi.rotate90(); });
 $$('[data-act="first"]').forEach((b) => { b.onclick = () => goTo(0); });
 $$('[data-act="prev"]').forEach((b) => { b.onclick = () => goTo(shownIdx() - 1); });
 $$('[data-act="next"]').forEach((b) => { b.onclick = () => goTo(shownIdx() + 1); });

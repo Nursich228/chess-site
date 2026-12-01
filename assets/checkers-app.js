@@ -41,6 +41,13 @@ const play = { color: 1, level: 3, thinking: false, over: false, opp: pageOpp(),
 const cur = () => hist[ply];
 let view = null; // play mode: index of an earlier position being looked at (null = live game)
 const shownIdx = () => (PLAY && view !== null ? view : ply);
+let baseRot = 0; // quarter turns chosen with the 90° button
+function rotate90() {
+  baseRot = (baseRot + 90) % 360;
+  const v = viewFor(cur().side);
+  if (v) applyView(v); else boardUi.setRotation(baseRot);
+  drawArrows();
+}
 const code = (p) => (p > 0 ? 'cw' : 'cb') + Math.abs(p);
 function posMap(b) { const m = {}; b.forEach((p, i) => { if (p) m[C.sqName(i)] = code(p); }); return m; }
 
@@ -290,6 +297,7 @@ $('#coachThreats') && ($('#coachThreats').onclick = threats);
 function act(n) {
   switch (n) {
     case 'flip': boardUi.flip(); drawArrows(); break;
+    case 'rot90': rotate90(); break;
     case 'undo': if (PLAY) playUndo(); else goTo(ply - 1); break;
     case 'redo': case 'next': goTo(shownIdx() + 1); break;
     case 'prev': goTo(shownIdx() - 1); break;
@@ -413,14 +421,23 @@ function playTurn() {
   });
 }
 let flipTimer = null;
+// upright board: the phone is passed, the board flips; board turned by hand: the phone lies between the players
+function viewFor(side) {
+  if (!(PLAY && play.opp === 'human' && play.flip)) return null;
+  if (baseRot === 0) return { orient: side === 1 ? 'white' : 'black', rot: 0 };
+  return { orient: 'white', rot: (baseRot + (side === 1 ? 0 : 180)) % 360 };
+}
+function applyView(v) {
+  if (!v) return;
+  if (boardUi.opts.orientation !== v.orient) boardUi.setOrientation(v.orient);
+  if ((boardUi.rot || 0) !== v.rot) boardUi.setRotation(v.rot);
+}
 function flipSoon(side) {
   clearTimeout(flipTimer);
-  const want = side === 1 ? 'white' : 'black';
-  if (boardUi.opts.orientation === want) return;
+  const v = viewFor(side);
+  if (!v || (boardUi.opts.orientation === v.orient && (boardUi.rot || 0) === v.rot)) return;
   const at = ply;
-  flipTimer = setTimeout(() => {
-    if (ply === at && view === null && play.opp === 'human' && play.flip) boardUi.setOrientation(want);
-  }, hist.length > 1 ? 450 : 0);
+  flipTimer = setTimeout(() => { if (ply === at && view === null) applyView(viewFor(side)); }, hist.length > 1 ? 450 : 0);
 }
 function newGame() {
   stopThinking();
@@ -442,7 +459,8 @@ function playUndo() {
   refresh();
 }
 // keep the game when the language is switched or the page is reloaded
-const saved = keepGame(() => (hist.length > 1 ? { hist, ply, color: play.color, orient: boardUi.opts.orientation, opp: play.opp } : null));
+const saved = keepGame(() => (hist.length > 1 ? { hist, ply, color: play.color, orient: boardUi.opts.orientation, opp: play.opp, rot: baseRot } : null));
+if (saved && [90, 180, 270].includes(saved.rot)) { baseRot = saved.rot; boardUi.setRotation(baseRot); }
 const savedOk = saved && Array.isArray(saved.hist) && saved.hist.length > 1 && saved.hist.every((h) => h && Array.isArray(h.board) && h.board.length === hist[0].board.length && (h.side === 1 || h.side === -1));
 if (PLAY) {
   play.level = prefs.get(PK + 'Level', 3);
@@ -457,10 +475,11 @@ if (PLAY) {
   });
   $('#newGame').onclick = newGame;
   var oppApply = oppSwitch(play.opp, (v) => { play.opp = v; newGame(); });
-  const flipBox = $('#autoFlip');
-  if (flipBox) {
-    flipBox.checked = play.flip;
-    flipBox.onchange = () => { play.flip = flipBox.checked; prefs.set('autoFlip', play.flip); if (play.flip) flipSoon(cur().side); };
+  const autoBtn = $('#autoTurn');
+  const showAuto = () => { if (autoBtn) autoBtn.setAttribute('aria-pressed', play.flip ? 'true' : 'false'); };
+  if (autoBtn) {
+    showAuto();
+    autoBtn.onclick = () => { play.flip = !play.flip; prefs.set('autoFlip', play.flip); showAuto(); if (play.flip) applyView(viewFor(cur().side)); };
   }
   $('#hintBtn').onclick = () => {
     if (play.thinking || play.over) return;

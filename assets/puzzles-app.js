@@ -187,5 +187,6 @@ $('#pzHint').addEventListener('click', hint);
 $('#pzSolution').addEventListener('click', solution);
 $('#pzNext').addEventListener('click', nextPuzzle);
 document.querySelector('[data-act="flip"]')?.addEventListener('click', () => board.flip());
+document.querySelector('[data-act="rot90"]')?.addEventListener('click', () => board.rotate90());
 document.querySelectorAll('[data-level]').forEach((b) => b.addEventListener('click', () => { mode = 'level:' + b.dataset.level; nextPuzzle(); $('#board').scrollIntoView({ behavior: 'smooth', block: 'center' }); }));
 start();

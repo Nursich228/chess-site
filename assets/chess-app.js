@@ -21,6 +21,7 @@ let freeFen = null; // FEN of a free-setup position the engine can't analyse
 const fig = (san) => san.replace(/[KQRBN]/g, (c) => FIG[c]);
 const cur = () => new Chess(hist[ply].fen);
 let view = null; // play mode: index of an earlier position being looked at (null = live game)
+let baseRot = 0; // quarter turns chosen with the 90° button
 const shownIdx = () => (MODE === 'play' && view !== null ? view : ply);
 
 // ---------- board ----------
@@ -508,6 +509,7 @@ async function sharePosition(param, value) {
 function act(name) {
   switch (name) {
     case 'flip': board.flip(); drawLineArrows(); break;
+    case 'rot90': rotate90(); break;
     case 'undo':
       if (MODE === 'play') { playUndo(); break; }
       goTo(ply - 1); break;
@@ -778,15 +780,32 @@ async function playTurn() {
   }
 }
 let flipTimer = null;
+// What the board should look like when it is `turn`'s move and the automatic turn is on.
+// Board upright (no quarter turn): the phone is passed between players, so the board flips with pieces upright.
+// Board turned by hand: the phone lies on the table between the players, so the whole board turns 180° to the mover.
+function viewFor(turn) {
+  if (!(MODE === 'play' && playState.opp === 'human' && playState.flip)) return null;
+  if (baseRot === 0) return { orient: turn === 'w' ? 'white' : 'black', rot: 0 };
+  return { orient: 'white', rot: (baseRot + (turn === 'w' ? 0 : 180)) % 360 };
+}
+function applyView(v) {
+  if (!v) return;
+  if (board.opts.orientation !== v.orient) board.setOrientation(v.orient);
+  if ((board.rot || 0) !== v.rot) board.setRotation(v.rot);
+}
 function flipSoon(turn) {
   clearTimeout(flipTimer);
-  const want = turn === 'w' ? 'white' : 'black';
-  if (board.opts.orientation === want) return;
+  const v = viewFor(turn);
+  if (!v || (board.opts.orientation === v.orient && (board.rot || 0) === v.rot)) return;
   const at = ply;
   // a short pause, so the player sees the move land before the board turns
-  flipTimer = setTimeout(() => {
-    if (ply === at && view === null && playState.opp === 'human' && playState.flip) board.setOrientation(want);
-  }, hist.length > 1 ? 450 : 0);
+  flipTimer = setTimeout(() => { if (ply === at && view === null) applyView(viewFor(turn)); }, hist.length > 1 ? 450 : 0);
+}
+function rotate90() {
+  baseRot = (baseRot + 90) % 360;
+  const v = viewFor(cur().turn());
+  if (v) applyView(v); else board.setRotation(baseRot);
+  drawLineArrows();
 }
 function newGame() {
   analysisToken++;
@@ -821,10 +840,11 @@ if (MODE === 'play') {
   });
   $('#newGame').onclick = newGame;
   var oppApply = oppSwitch(playState.opp, (v) => { playState.opp = v; newGame(); });
-  const flipBox = $('#autoFlip');
-  if (flipBox) {
-    flipBox.checked = playState.flip;
-    flipBox.onchange = () => { playState.flip = flipBox.checked; prefs.set('autoFlip', playState.flip); if (playState.flip) flipSoon(cur().turn()); };
+  const autoBtn = $('#autoTurn');
+  const showAuto = () => { if (autoBtn) autoBtn.setAttribute('aria-pressed', playState.flip ? 'true' : 'false'); };
+  if (autoBtn) {
+    showAuto();
+    autoBtn.onclick = () => { playState.flip = !playState.flip; prefs.set('autoFlip', playState.flip); showAuto(); if (playState.flip) applyView(viewFor(cur().turn())); };
   }
   $('#hintBtn').onclick = async () => {
     if (playState.thinking || playState.over) return;
@@ -972,10 +992,11 @@ if (playBest) playBest.onclick = () => {
 const params = new URLSearchParams(location.search);
 if (MODE === 'analyze' || MODE === 'best') setTimeout(onboard, 600);
 const saved = keepGame(() => (hist.length > 1 || hist[0].fen !== START)
-  ? { hist, ply, orient: board.opts.orientation, color: playState.color, opp: playState.opp } : null);
+  ? { hist, ply, orient: board.opts.orientation, color: playState.color, opp: playState.opp, rot: baseRot } : null);
 const okSaved = saved && Array.isArray(saved.hist) && saved.hist.length && saved.hist.every((h) => h && typeof h.fen === 'string');
 if (okSaved && !params.get('fen') && !params.get('pgn')) {
   hist = saved.hist; ply = Math.min(Math.max(0, saved.ply | 0), hist.length - 1);
+  if ([90, 180, 270].includes(saved.rot)) { baseRot = saved.rot; board.setRotation(baseRot); }
   if (MODE === 'play') {
     playState.color = saved.color === 'b' ? 'b' : 'w';
     if (saved.opp === 'human' || saved.opp === 'cpu') { playState.opp = saved.opp; if (oppApply) oppApply(playState.opp); }

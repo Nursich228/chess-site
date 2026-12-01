@@ -920,3 +920,15 @@ html.ck-open, html.ck-open body { overflow: hidden; }
   .ck-half.top .ck-in { transform: none; }
   .ck-mid { flex-direction: column; }
 }
+/* chess clock: colour runs from green to yellow to red (set inline); a thin bar shows the time left on both sides */
+.ck-half { position: relative; transition: background-color .4s, color .2s; }
+.ck-half::after { content: ''; position: absolute; left: 0; height: 6px; width: var(--left, 100%); background: var(--bar, transparent); opacity: .9; transition: width .25s linear; }
+.ck-half.bottom::after { top: 0; }
+.ck-half.top::after { bottom: 0; }
+.ck-half.flag::after { display: none; }
+@media (min-aspect-ratio: 1/1) { .ck-half.top::after, .ck-half.bottom::after { top: auto; bottom: 0; } }
+/* board turned by quarter turns (pieces turn with it) */
+.board-grid, .board-arrows { transform: rotate(var(--board-rot, 0deg)); transition: transform .35s ease; }
+@media (prefers-reduced-motion: reduce) { .board-grid, .board-arrows { transition: none; } }
+.ibtn[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
+.ibtn.rot90 { font-variant-numeric: tabular-nums; }
