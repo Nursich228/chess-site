@@ -867,3 +867,5 @@ a.btn { text-decoration: none; display: inline-block; }
 .gart.nardy .ndie { font-size: 38px; line-height: 1; color: #fff; text-shadow: 0 2px 4px rgba(0,0,0,.35); margin-left: 10px; -webkit-text-stroke: 1px #333; }
 /* position from photo: squares the recogniser is not sure about */
 .sq.hl-unsure::after { content: ''; position: absolute; inset: 2px; border: 3px solid #E07A1F; border-radius: 4px; z-index: 3; pointer-events: none; }
+/* play pages: looking at an earlier move */
+.view-note { margin: 8px 0 0; padding: 8px 12px; border-radius: 10px; background: color-mix(in srgb, #E07A1F 14%, transparent); color: inherit; font-size: 14px; }

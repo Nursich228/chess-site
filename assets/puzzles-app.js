@@ -1,7 +1,7 @@
 // Chess puzzles: puzzle of the day, themed trainers, random by level. Data: Lichess puzzle DB (CC0).
 import { Chess } from './chess.js';
 import { Board } from './board.js';
-import { T, $, sound, prefs } from './common.js';
+import { T, $, sound, prefs, keepGame } from './common.js';
 import { explainPuzzle, explainHtml } from './pz-explain.js';
 
 const BASE = new URL('./', import.meta.url).href;
@@ -148,7 +148,27 @@ async function nextPuzzle() {
   load(order[orderPos]);
 }
 
+// keep the current puzzle when the language is switched or the page is reloaded
+const saved = keepGame(() => (P ? { mode, idx: P.idx, order: mode === POOL && POOL !== 'daily' ? order : null, orderPos } : null));
+async function restore() {
+  if (!saved || !Number.isInteger(saved.idx)) return false;
+  if (typeof saved.mode === 'string' && /^level:(easy|medium|hard)$/.test(saved.mode)) {
+    mode = saved.mode;
+    const name = mode.slice(6);
+    DB = await file('lvl-' + name);
+    $('#pzLabel').textContent = T['pz_' + name];
+  } else if (saved.mode === POOL && POOL !== 'daily') {
+    DB = await file(POOL);
+    if (Array.isArray(saved.order) && saved.order.length === DB.p.length) { order = saved.order; orderPos = Math.max(0, saved.orderPos | 0) % order.length; }
+    else order = DB.p.map((_, i) => i);
+  } else return false;
+  if (!DB.p[saved.idx]) { mode = POOL; return false; }
+  load(saved.idx);
+  return true;
+}
+
 async function start() {
+  try { if (await restore()) return; } catch { mode = POOL; }
   DB = await file(POOL);
   if (POOL === 'daily') {
     const list = DB.p;

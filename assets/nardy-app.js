@@ -1,5 +1,5 @@
 import * as N from './nardy-engine.js';
-import { $, $$, sound, toast, prefs } from './common.js';
+import { $, $$, sound, toast, prefs, keepGame } from './common.js';
 
 const V = document.body.dataset.variant === 'long' ? 'long' : 'short';
 const LANG = document.documentElement.lang || 'en';
@@ -350,4 +350,25 @@ $$('[data-level]').forEach((b) => {
   b.onclick = () => { level = +b.dataset.level; prefs.set('nbLevel', level); $$('[data-level]').forEach((x) => x.classList.toggle('on', x === b)); };
 });
 window.addEventListener('resize', () => g && render());
-newGame();
+
+// keep the game when the language is switched or the page is reloaded
+const saved = keepGame(() => {
+  if (!g || g.over) return null;
+  return g.dice.length && turnStart ? { base: turnStart, done: g.turn === HUMAN ? done : [] } : { base: g, done: [] };
+});
+const savedOk = saved && saved.base && saved.base.v === V && Array.isArray(saved.base.board) && saved.base.board.length === 24
+  && Array.isArray(saved.base.dice) && Array.isArray(saved.base.left) && (saved.base.turn === 0 || saved.base.turn === 1);
+if (savedOk) {
+  gameId++;
+  g = saved.base; busy = false; sel = null; done = []; msg = '';
+  if (g.dice.length) {
+    beginTurn();
+    if (g.turn === HUMAN) {
+      try { for (const st of saved.done || []) { N.applyStep(g, HUMAN, st); done.push(st); } }
+      catch { g = N.clone(turnStart); done = []; }
+      render();
+      if (done.length && (done.length === fullBest || !g.left.length)) later(() => { N.endTurn(g); afterTurn(); }, 480);
+    }
+  } else if (g.turn !== HUMAN) { busy = true; render(); later(() => { busy = false; N.roll(g); beginTurn(); animateDice(); }, 700); }
+  else render();
+} else newGame();

@@ -1,5 +1,5 @@
 import * as D from './durak2-engine.js';
-import { T, $, $$, sound, toast, prefs } from './common.js';
+import { T, $, $$, sound, toast, prefs, keepGame } from './common.js';
 
 const LANG = document.documentElement.lang || 'en';
 const S = {
@@ -180,6 +180,12 @@ function newGame() {
   next();
 }
 $('#newGame').onclick = newGame;
+
+// keep the game when the language is switched or the page is reloaded
+const saved = keepGame(() => (g && !g.over ? { g, msg, youOut } : null));
+const savedOk = saved && saved.g && Array.isArray(saved.g.hands) && saved.g.hands.length >= 2 && saved.g.hands.length <= 4
+  && Array.isArray(saved.g.deck) && Array.isArray(saved.g.table) && (!FIXED_MODE || saved.g.mode === FIXED_MODE);
+if (savedOk) { players = saved.g.n; mode = saved.g.mode; }
 const seg = (attr, cur, set) => $$(`button[${attr}]`).forEach((b) => {
   b.classList.toggle('on', b.getAttribute(attr) === String(cur));
   b.onclick = () => { set(b.getAttribute(attr)); $$(`button[${attr}]`).forEach((x) => x.classList.toggle('on', x === b)); };
@@ -188,4 +194,9 @@ seg('data-level', level, (v) => { level = +v; prefs.set('dkLevel', level); });
 seg('data-players', players, (v) => { players = +v; prefs.set('dk2Players', players); newGame(); });
 seg('data-mode', mode, (v) => { mode = v; prefs.set('dk2Mode', mode); newGame(); });
 window.addEventListener('resize', () => { if (g) { fan($('#myHand')); $$('#opps .dk-hand').forEach(fan); } });
-newGame();
+if (savedOk) {
+  g = saved.g; sel = null; busy = false; youOut = !!saved.youOut; msg = saved.msg || '';
+  $('.dk-area').dataset.n = g.n;
+  render();
+  next();
+} else newGame();

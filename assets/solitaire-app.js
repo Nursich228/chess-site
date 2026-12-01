@@ -1,5 +1,5 @@
 // Solitaire: Klondike («Косынка»), Spider («Паук»), FreeCell («Свободная ячейка»). No dependencies apart from common.js.
-import { $, $$, sound, toast, prefs } from './common.js';
+import { $, $$, sound, toast, prefs, keepGame } from './common.js';
 
 const GAME = document.body.dataset.game || 'klondike';
 const LANG = document.documentElement.lang || 'en';
@@ -404,6 +404,12 @@ board.addEventListener('pointerup', (e) => {
   render();
 });
 
+// ---------- keep the game when the language is switched or the page is reloaded ----------
+const saved = keepGame(() => (st && st.moves > 0 && !st.done ? { st, hist: hist.slice(-60), opt } : null));
+const savedOk = saved && saved.st && Array.isArray(saved.st.tab) && Array.isArray(saved.st.stock) && Array.isArray(saved.hist)
+  && saved.st.tab.length === (GAME === 'klondike' ? 7 : GAME === 'spider' ? 10 : 8);
+if (savedOk && saved.opt) opt = saved.opt;
+
 // ---------- controls ----------
 function newGame() {
   stopTimer();
@@ -423,6 +429,11 @@ $$('[data-opt]').forEach((b) => {
   b.onclick = () => { opt[k] = +v; prefs.set('sol-' + GAME, opt); $$(`[data-opt^="${k}:"]`).forEach((x) => x.classList.toggle('on', x === b)); newGame(); };
 });
 window.addEventListener('resize', () => st && render());
-newGame();
+if (savedOk) {
+  st = saved.st; hist = saved.hist;
+  $('#winBox').hidden = true;
+  render();
+  if (st.moves > 0) startTimer();
+} else newGame();
 if (!prefs.get('sol-tip', false)) { setTimeout(() => toast(L.tip, 4500), 700); prefs.set('sol-tip', true); }
 // test hook for automated tests

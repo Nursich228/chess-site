@@ -3,7 +3,7 @@
 import { Chess } from './chess.js';
 import { Board } from './board.js';
 import { Engine } from './engine.js';
-import { $, $$, toast, copyText } from './common.js';
+import { $, $$, toast, copyText, keepGame } from './common.js';
 import { recognizeImage2 as recognizeImage, toFen, loadModel } from './scan-core.js';
 
 const BASE = new URL('./', import.meta.url).href;
@@ -159,3 +159,18 @@ $('#sampleBtn').onclick = async () => {
   img.onload = () => recognise(img);
   img.src = c.toDataURL();
 };
+
+// keep the recognised position when the language is switched or the page is reloaded
+const saved = keepGame(() => ($('#result').hidden ? null : { pos, turn, unsure: [...unsure] }));
+if (saved && saved.pos && typeof saved.pos === 'object') {
+  pos = {};
+  for (const [sq, c] of Object.entries(saved.pos)) if (/^[a-h][1-8]$/.test(sq) && codes.includes(c)) pos[sq] = c;
+  turn = saved.turn === 'b' ? 'b' : 'w';
+  $$('[data-turn]').forEach((x) => x.classList.toggle('on', x.dataset.turn === turn));
+  unsure = new Set((Array.isArray(saved.unsure) ? saved.unsure : []).filter((q) => /^[a-h][1-8]$/.test(q)));
+  board.setPosition(pos);
+  markUnsure();
+  $('#scanMsg').textContent = unsure.size ? S.found + ' ' + fmt(S.unsure, { n: unsure.size }) : S.found;
+  $('#result').hidden = false;
+  changed();
+}

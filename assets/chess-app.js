@@ -1,7 +1,7 @@
 import { Chess } from './chess.js';
 import { Board } from './board.js';
 import { Engine } from './engine.js';
-import { T, $, $$, sound, toast, copyText, prefs, onboard } from './common.js';
+import { T, $, $$, sound, toast, copyText, prefs, onboard, keepGame } from './common.js';
 
 const MODE = document.body.dataset.tool; // analyze | best | play | import
 const BASE = new URL('./', import.meta.url).href;
@@ -20,6 +20,8 @@ let freeFen = null; // FEN of a free-setup position the engine can't analyse
 
 const fig = (san) => san.replace(/[KQRBN]/g, (c) => FIG[c]);
 const cur = () => new Chess(hist[ply].fen);
+let view = null; // play mode: index of an earlier position being looked at (null = live game)
+const shownIdx = () => (MODE === 'play' && view !== null ? view : ply);
 
 // ---------- board ----------
 const board = new Board($('#board'), {
@@ -29,7 +31,7 @@ const board = new Board($('#board'), {
     const g = cur();
     const p = g.get(sq);
     if (!p || p.color !== g.turn()) return false;
-    if (MODE === 'play') return !playState.thinking && !playState.over && g.turn() === playState.color;
+    if (MODE === 'play') return view === null && !playState.thinking && !playState.over && g.turn() === playState.color;
     return true;
   },
   targets: (sq) => cur().moves({ square: sq, verbose: true }).map((m) => m.to),
@@ -60,6 +62,7 @@ function pushMove(mv) {
   const judgePrev = (MODE !== 'play' && top && top.pv[0] && top.depth >= 8) ? { best: top.pv[0], bestSan: top.san[0], sc: top.sc } : null;
   hist.push({ fen: g.fen(), san: m.san, uci: m.from + m.to + (m.promotion || ''), from: m.from, to: m.to, judgePrev, mover: m.color });
   ply++;
+  view = null;
   sound(g.isCheck() ? 'check' : m.captured ? 'capture' : 'move');
   refresh();
   return true;
@@ -83,11 +86,12 @@ function askPromotion(color) {
 }
 
 // ---------- refresh ----------
-function refresh() {
-  const g = cur();
+function refresh(viewOnly) {
+  const si = shownIdx();
+  const g = new Chess(hist[si].fen);
   board.setPosition(editing ? editPos : posMap(g));
   const h = {};
-  const last = hist[ply];
+  const last = hist[si];
   if (last.from && !editing) { h[last.from] = 'last'; h[last.to] = 'last'; }
   if (g.isCheck() && !editing) {
     const k = g.board().flat().find((p) => p && p.type === 'k' && p.color === g.turn());
@@ -96,12 +100,14 @@ function refresh() {
   board.setHighlights(h);
   board.setArrows([]);
   const fenInput = $('#fen');
-  if (fenInput && document.activeElement !== fenInput) fenInput.value = hist[ply].fen;
+  if (fenInput && document.activeElement !== fenInput) fenInput.value = hist[si].fen;
   $$('input[name=turn]').forEach((r) => { r.checked = r.value === g.turn(); });
   renderMoves();
-  updateGameStatus(g);
-  showJudge(hist[ply].judgeText);
+  if (!viewOnly) updateGameStatus(g);
+  showJudge(hist[si].judgeText);
   showOpening();
+  const note = $('#viewNote'); if (note) note.hidden = !(MODE === 'play' && view !== null);
+  if (viewOnly) return;
   if (MODE === 'play') { playTurn(); return; }
   if (MODE === 'best') { clearBestCard(); runAnalysis(); return; }
   runAnalysis();
@@ -135,7 +141,7 @@ function renderMoves() {
     if (isWhite || i === 1) html += `<span class="mnum">${num}.${!isWhite ? '..' : ''}</span>`;
     const cls = hist[i].cls ? ' ' + hist[i].cls : '';
     const mark = hist[i].mark ? `<sup>${hist[i].mark}</sup>` : '';
-    html += `<button type="button" class="mv${i === ply ? ' on' : ''}${cls}" data-ply="${i}">${fig(hist[i].san)}${mark}</button>`;
+    html += `<button type="button" class="mv${i === shownIdx() ? ' on' : ''}${cls}" data-ply="${i}">${fig(hist[i].san)}${mark}</button>`;
     if (!isWhite) num++;
   }
   box.innerHTML = html;
@@ -152,7 +158,12 @@ function scrollInBox(box, el) {
 }
 
 function goTo(i) {
-  if (MODE === 'play') return;
+  if (MODE === 'play') { // look through the game without changing it; the last position is the live game
+    i = Math.max(0, Math.min(ply, i));
+    view = i >= ply ? null : i;
+    refresh(true);
+    return;
+  }
   ply = Math.max(0, Math.min(hist.length - 1, i));
   refresh();
 }
@@ -500,9 +511,10 @@ function act(name) {
     case 'undo':
       if (MODE === 'play') { playUndo(); break; }
       goTo(ply - 1); break;
-    case 'redo': goTo(ply + 1); break;
+    case 'redo': case 'next': goTo(shownIdx() + 1); break;
+    case 'prev': goTo(shownIdx() - 1); break;
     case 'first': goTo(0); break;
-    case 'last': goTo(hist.length - 1); break;
+    case 'last': goTo(MODE === 'play' ? ply : hist.length - 1); break;
     case 'start': loadFen(START); break;
     case 'clear': startEditor(true); break;
     case 'edit': startEditor(false); break;
@@ -516,8 +528,8 @@ function act(name) {
 $$('[data-act]').forEach((b) => b.addEventListener('click', () => act(b.dataset.act)));
 document.addEventListener('keydown', (e) => {
   if (e.target.closest('input, textarea, select, dialog')) return;
-  if (e.key === 'ArrowLeft') goTo(ply - 1);
-  else if (e.key === 'ArrowRight') goTo(ply + 1);
+  if (e.key === 'ArrowLeft') goTo(shownIdx() - 1);
+  else if (e.key === 'ArrowRight') goTo(shownIdx() + 1);
   else if (e.key === 'f') act('flip');
 });
 
@@ -766,10 +778,11 @@ function newGame() {
   playState.color = c === 'r' ? (Math.random() < 0.5 ? 'w' : 'b') : c;
   playState.thinking = false;
   board.setOrientation(playState.color === 'w' ? 'white' : 'black');
-  hist = [{ fen: START }]; ply = 0;
+  hist = [{ fen: START }]; ply = 0; view = null;
   refresh();
 }
 function playUndo() {
+  view = null;
   analysisToken++;
   engine.stop();
   playState.thinking = false;
@@ -791,6 +804,7 @@ if (MODE === 'play') {
   $('#newGame').onclick = newGame;
   $('#hintBtn').onclick = async () => {
     if (playState.thinking || playState.over) return;
+    if (view !== null) goTo(ply);
     const fen = hist[ply].fen;
     const res = await engine.analyse(fen, { depth: 14, multipv: 1 });
     if (res && res.bestmove && hist[ply].fen === fen) board.setArrows([{ from: res.bestmove.slice(0, 2), to: res.bestmove.slice(2, 4), color: 'var(--arrow-best)' }]);
@@ -933,6 +947,17 @@ if (playBest) playBest.onclick = () => {
 // ---------- start ----------
 const params = new URLSearchParams(location.search);
 if (MODE === 'analyze' || MODE === 'best') setTimeout(onboard, 600);
-if (MODE === 'play') newGame();
+const saved = keepGame(() => (hist.length > 1 || hist[0].fen !== START)
+  ? { hist, ply, orient: board.opts.orientation, color: playState.color } : null);
+const okSaved = saved && Array.isArray(saved.hist) && saved.hist.length && saved.hist.every((h) => h && typeof h.fen === 'string');
+if (okSaved && !params.get('fen') && !params.get('pgn')) {
+  hist = saved.hist; ply = Math.min(Math.max(0, saved.ply | 0), hist.length - 1);
+  if (MODE === 'play') {
+    playState.color = saved.color === 'b' ? 'b' : 'w';
+    board.setOrientation(playState.color === 'w' ? 'white' : 'black');
+  } else if (saved.orient) board.setOrientation(saved.orient === 'black' ? 'black' : 'white');
+  refresh();
+}
+else if (MODE === 'play') newGame();
 else if (params.get('fen')) { if (!loadFen(params.get('fen'))) refresh(); }
 else refresh();

@@ -1,6 +1,6 @@
 import * as K from './corners-engine.js';
 import { Board } from './board.js';
-import { $, $$, sound, prefs } from './common.js';
+import { $, $$, sound, prefs, keepGame } from './common.js';
 
 const LANG = document.documentElement.lang || 'en';
 const S = {
@@ -55,12 +55,13 @@ let R = K.makeRules(cfg.size, cfg.diag);
 let hist = [];
 let thinking = false, over = null;
 const cur = () => hist[hist.length - 1];
+let view = null; // index of an earlier position being looked at (null = live game)
 
 const boardUi = new Board($('#board'), {
   pieceUrl: (c) => `${BASE}pieces/${c}.svg`,
   canDrag: (sq) => {
     const g = cur();
-    return !thinking && !over && g.side === cfg.color && g.board[K.sqIndex(sq)] === cfg.color;
+    return view === null && !thinking && !over && g.side === cfg.color && g.board[K.sqIndex(sq)] === cfg.color;
   },
   targets: (sq) => K.generateMoves(cur().board, cur().side, R).filter((m) => K.sqName(m.from) === sq).map((m) => K.sqName(m.to)),
   onMove: (from, to) => {
@@ -74,14 +75,15 @@ function push(m) {
   const moves = { ...g.moves, [g.side]: g.moves[g.side] + 1 };
   const board = m ? K.applyMove(g.board, m) : g.board;
   hist.push({ board, side: -g.side, moves, move: m, mover: g.side });
+  view = null;
   if (m) sound('move');
   refresh();
 }
 
 function posMap(b) { const o = {}; b.forEach((p, i) => { if (p) o[K.sqName(i)] = p > 0 ? 'cw1' : 'cb1'; }); return o; }
 
-function refresh() {
-  const g = cur();
+function drawPos(i) {
+  const g = hist[i];
   boardUi.setPosition(posMap(g.board));
   const h = {};
   for (const i of R.home(1)) h[K.sqName(i)] = 'goalw';
@@ -89,7 +91,21 @@ function refresh() {
   if (g.move) for (const s of g.move.path) h[K.sqName(s)] = (h[K.sqName(s)] ? h[K.sqName(s)] + ' ' : '') + 'last';
   boardUi.setHighlights(h);
   boardUi.setArrows(g.move && g.move.path.length > 2 ? [{ path: g.move.path.map(K.sqName), color: 'var(--arrow-2)', width: 9, opacity: 0.55 }] : []);
-  renderMoves();
+  renderMoves(i);
+  const note = $('#viewNote'); if (note) note.hidden = view === null;
+}
+
+function goTo(i) {
+  const last = hist.length - 1;
+  i = Math.max(0, Math.min(last, i));
+  view = i >= last ? null : i;
+  drawPos(i);
+}
+const shownIdx = () => (view === null ? hist.length - 1 : view);
+
+function refresh() {
+  const g = cur();
+  drawPos(hist.length - 1);
   const st = K.status(g, R);
   over = st.over ? st : null;
   const ps = $('#playStatus'), info = $('#status');
@@ -119,17 +135,20 @@ function refresh() {
   });
 }
 
-function renderMoves() {
+function renderMoves(on) {
   const box = $('#moves');
   if (hist.length < 2) { box.innerHTML = `<p class="muted">${S.no_moves}</p>`; return; }
   let html = '';
   for (let i = 1; i < hist.length; i++) {
     if (i % 2 === 1) html += `<span class="mnum">${(i + 1) / 2}.</span>`;
     const m = hist[i].move;
-    html += `<span class="mv${i === hist.length - 1 ? ' on' : ''}">${m ? K.moveToString(m) : S.pass}</span>`;
+    html += `<button type="button" class="mv${i === on ? ' on' : ''}" data-ply="${i}">${m ? K.moveToString(m) : S.pass}</button>`;
   }
   box.innerHTML = html;
-  box.scrollTop = box.scrollHeight;
+  $$('.mv', box).forEach((b) => { b.onclick = () => goTo(+b.dataset.ply); });
+  const el = $('.mv.on', box);
+  if (el && on === hist.length - 1) box.scrollTop = box.scrollHeight;
+  else if (el) { const b = box.getBoundingClientRect(), r = el.getBoundingClientRect(); if (r.top < b.top) box.scrollTop -= b.top - r.top; else if (r.bottom > b.bottom) box.scrollTop += r.bottom - b.bottom; }
 }
 
 function newGame() {
@@ -139,16 +158,23 @@ function newGame() {
   cfg.color = c === 0 ? (Math.random() < 0.5 ? 1 : -1) : c;
   boardUi.setOrientation(cfg.color === 1 ? 'white' : 'black');
   hist = [{ board: K.startBoard(cfg.size), side: 1, moves: { 1: 0, '-1': 0 }, move: null }];
+  view = null;
   refresh();
 }
 
 function undo() {
-  stopThinking(); thinking = false;
+  stopThinking(); thinking = false; view = null;
   let i = hist.length - 1;
   while (i > 0 && hist[i].mover !== cfg.color) i--; // the player's last move
   hist = hist.slice(0, Math.max(1, i));
   refresh();
 }
+
+// ---------- keep the game when the language is switched or the page is reloaded ----------
+const saved = keepGame(() => (hist.length > 1 ? { hist, size: cfg.size, diag: cfg.diag, color: cfg.color } : null));
+const savedOk = saved && [9, 12].includes(saved.size) && Array.isArray(saved.hist) && saved.hist.length > 1
+  && saved.hist.every((h) => h && Array.isArray(h.board) && h.board.length === 64 && h.moves);
+if (savedOk) { cfg.size = saved.size; cfg.diag = !!saved.diag; }
 
 // ---------- controls ----------
 function seg(attr, get, set) {
@@ -165,11 +191,27 @@ if (diagEl) { diagEl.checked = cfg.diag; diagEl.onchange = () => { cfg.diag = di
 $('#newGame').onclick = newGame;
 $$('[data-act="undo"]').forEach((b) => { b.onclick = undo; });
 $$('[data-act="flip"]').forEach((b) => { b.onclick = () => boardUi.flip(); });
+$$('[data-act="first"]').forEach((b) => { b.onclick = () => goTo(0); });
+$$('[data-act="prev"]').forEach((b) => { b.onclick = () => goTo(shownIdx() - 1); });
+$$('[data-act="next"]').forEach((b) => { b.onclick = () => goTo(shownIdx() + 1); });
+$$('[data-act="last"]').forEach((b) => { b.onclick = () => goTo(hist.length - 1); });
+document.addEventListener('keydown', (e) => {
+  if (e.target.closest('input, textarea, select, dialog')) return;
+  if (e.key === 'ArrowLeft') goTo(shownIdx() - 1);
+  else if (e.key === 'ArrowRight') goTo(shownIdx() + 1);
+});
 $('#hintBtn').onclick = () => {
   const g = cur();
   if (thinking || over || g.side !== cfg.color) return;
   const m = K.bestMove(g.board, g.side, R, { maxDepth: 3, timeMs: 700 });
+  if (view !== null) goTo(hist.length - 1);
   if (m) boardUi.setArrows([{ path: m.path.map(K.sqName), color: 'var(--arrow-best)' }]);
 };
 
-newGame();
+if (savedOk) {
+  R = K.makeRules(cfg.size, cfg.diag);
+  cfg.color = saved.color === -1 ? -1 : 1;
+  boardUi.setOrientation(cfg.color === 1 ? 'white' : 'black');
+  hist = saved.hist;
+  refresh();
+} else newGame();

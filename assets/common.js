@@ -164,6 +164,27 @@ export function onboard() {
   draw();
 }
 
+
+// ---- keep the game in progress when the page is left: language switch, reload, going to another page and back ----
+// The key is the page without its language folder, so /ru/play.html and /play.html share one saved game.
+const GAME_KEY = 'cpt-game:' + location.pathname.replace(/^\/(ru|es|fr|de)(?=\/)/, '').replace(/(\.html|\/index\.html|\/)$/, '') + (document.body.dataset.tool || '');
+let gameGetter = null;
+export function saveGame() {
+  if (!gameGetter) return;
+  try {
+    const s = gameGetter();
+    if (s) sessionStorage.setItem(GAME_KEY, JSON.stringify(s)); else sessionStorage.removeItem(GAME_KEY);
+  } catch { /* storage full or unavailable */ }
+}
+// getState() returns plain data (or null when there is nothing worth keeping); returns the saved state, if any
+export function keepGame(getState) {
+  gameGetter = getState;
+  try { const raw = sessionStorage.getItem(GAME_KEY); return raw ? JSON.parse(raw) : null; } catch { return null; }
+}
+document.addEventListener('click', (e) => { if (e.target.closest('a[hreflang], .lang-list a, .lang-suggest a')) saveGame(); }, true);
+addEventListener('pagehide', saveGame);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveGame(); });
+
 initMenus();
 initFeedback();
 

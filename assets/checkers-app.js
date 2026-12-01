@@ -1,6 +1,6 @@
 import * as C from './checkers-engine.js';
 import { Board } from './board.js';
-import { T, $, $$, sound, toast, copyText, prefs, onboard } from './common.js';
+import { T, $, $$, sound, toast, copyText, prefs, onboard, keepGame } from './common.js';
 
 const MODE = document.body.dataset.tool; // checkers | checkers-play | giveaway-play
 const PLAY = MODE.endsWith('-play');
@@ -39,6 +39,8 @@ let editing = false, editBoard = null, editTool = 1, editSide = 1;
 const play = { color: 1, level: 3, thinking: false, over: false };
 
 const cur = () => hist[ply];
+let view = null; // play mode: index of an earlier position being looked at (null = live game)
+const shownIdx = () => (PLAY && view !== null ? view : ply);
 const code = (p) => (p > 0 ? 'cw' : 'cb') + Math.abs(p);
 function posMap(b) { const m = {}; b.forEach((p, i) => { if (p) m[C.sqName(i)] = code(p); }); return m; }
 
@@ -54,7 +56,7 @@ const boardUi = new Board($('#board'), {
     const { board, side } = cur();
     const p = board[C.sqIndex(sq)];
     if (!p || Math.sign(p) !== side) return false;
-    if (PLAY) return !play.thinking && !play.over && side === play.color;
+    if (PLAY) return view === null && !play.thinking && !play.over && side === play.color;
     return true;
   },
   targets: (sq) => [...new Set(legalFrom(sq).map((m) => C.sqName(m.to)))],
@@ -72,13 +74,14 @@ function pushMove(m) {
   const judgePrev = (!PLAY && top && top.depth >= 4) ? { best: C.moveToString(top.move), score: top.score } : null;
   hist.push({ board: nb, side: -side, move: m, text: C.moveToString(m), judgePrev });
   ply++;
+  view = null;
   sound(m.captured.length ? 'capture' : 'move');
   refresh();
 }
 
 // ---------- rendering ----------
-function refresh() {
-  const { board, side, move } = cur();
+function refresh(viewOnly) {
+  const { board, side, move } = hist[shownIdx()];
   boardUi.setPosition(editing ? posMap(editBoard) : posMap(board));
   const h = {};
   if (move && !editing) {
@@ -95,7 +98,9 @@ function refresh() {
   if (pos && document.activeElement !== pos) pos.value = C.toPosString(board, side);
   $$('input[name=turn]').forEach((r) => { r.checked = +r.value === side; });
   renderMoves();
-  showJudge(cur().judgeText);
+  showJudge(hist[shownIdx()].judgeText);
+  $('#viewNote') && ($('#viewNote').hidden = !(PLAY && view !== null));
+  if (viewOnly) return;
   const over = C.generateMoves(board, side).length === 0;
   const st = $('#status');
   const whiteWon = VARIANT === 'giveaway' ? side === 1 : side === -1;
@@ -114,7 +119,7 @@ function renderMoves() {
   for (let i = 1; i < hist.length; i++) {
     const isWhite = firstBlack ? i % 2 === 0 : i % 2 === 1;
     if (isWhite || i === 1) html += `<span class="mnum">${num}.${!isWhite ? '..' : ''}</span>`;
-    html += `<button type="button" class="mv${i === ply ? ' on' : ''}${hist[i].cls ? ' ' + hist[i].cls : ''}" data-ply="${i}">${hist[i].text}</button>`;
+    html += `<button type="button" class="mv${i === shownIdx() ? ' on' : ''}${hist[i].cls ? ' ' + hist[i].cls : ''}" data-ply="${i}">${hist[i].text}</button>`;
     if (!isWhite) num++;
   }
   box.innerHTML = html;
@@ -128,7 +133,12 @@ function renderMoves() {
 }
 
 function goTo(i) {
-  if (PLAY) return;
+  if (PLAY) { // look through the game without changing it; the last position is the live game
+    i = Math.max(0, Math.min(ply, i));
+    view = i >= ply ? null : i;
+    refresh(true);
+    return;
+  }
   ply = Math.max(0, Math.min(hist.length - 1, i));
   refresh();
 }
@@ -281,9 +291,10 @@ function act(n) {
   switch (n) {
     case 'flip': boardUi.flip(); drawArrows(); break;
     case 'undo': if (PLAY) playUndo(); else goTo(ply - 1); break;
-    case 'redo': goTo(ply + 1); break;
+    case 'redo': case 'next': goTo(shownIdx() + 1); break;
+    case 'prev': goTo(shownIdx() - 1); break;
     case 'first': goTo(0); break;
-    case 'last': goTo(hist.length - 1); break;
+    case 'last': goTo(PLAY ? ply : hist.length - 1); break;
     case 'start': setPosition(C.startBoard(), 1); break;
     case 'clear': startEditor(true); break;
     case 'edit': startEditor(false); break;
@@ -302,8 +313,8 @@ function act(n) {
 $$('[data-act]').forEach((b) => b.addEventListener('click', () => act(b.dataset.act)));
 document.addEventListener('keydown', (e) => {
   if (e.target.closest('input, textarea, select, dialog')) return;
-  if (e.key === 'ArrowLeft') goTo(ply - 1);
-  else if (e.key === 'ArrowRight') goTo(ply + 1);
+  if (e.key === 'ArrowLeft') goTo(shownIdx() - 1);
+  else if (e.key === 'ArrowRight') goTo(shownIdx() + 1);
 });
 
 function setPosition(board, side) {
@@ -401,17 +412,21 @@ function newGame() {
   play.color = c === 0 ? (Math.random() < 0.5 ? 1 : -1) : c;
   play.thinking = false;
   boardUi.setOrientation(play.color === 1 ? 'white' : 'black');
-  hist = [{ board: C.startBoard(), side: 1 }]; ply = 0;
+  hist = [{ board: C.startBoard(), side: 1 }]; ply = 0; view = null;
   refresh();
 }
 function playUndo() {
   stopThinking();
+  view = null;
   play.thinking = false;
   const back = cur().side === play.color ? 2 : 1;
   ply = Math.max(0, ply - back);
   hist = hist.slice(0, ply + 1);
   refresh();
 }
+// keep the game when the language is switched or the page is reloaded
+const saved = keepGame(() => (hist.length > 1 ? { hist, ply, color: play.color, orient: boardUi.opts.orientation } : null));
+const savedOk = saved && Array.isArray(saved.hist) && saved.hist.length > 1 && saved.hist.every((h) => h && Array.isArray(h.board) && h.board.length === hist[0].board.length && (h.side === 1 || h.side === -1));
 if (PLAY) {
   play.level = prefs.get(PK + 'Level', 3);
   $$('[data-level]').forEach((b) => {
@@ -426,6 +441,7 @@ if (PLAY) {
   $('#newGame').onclick = newGame;
   $('#hintBtn').onclick = () => {
     if (play.thinking || play.over) return;
+    if (view !== null) goTo(ply);
     const { board, side } = cur();
     const snap = cur();
     think(board, side, { timeMs: 1200, multiPv: 1 }, (res, partial) => {
@@ -433,11 +449,20 @@ if (PLAY) {
       boardUi.setArrows([{ path: res.lines[0].move.path.map(C.sqName), color: 'var(--arrow-best)' }]);
     });
   };
-  newGame();
+  if (savedOk) {
+    play.color = saved.color === -1 ? -1 : 1;
+    boardUi.setOrientation(play.color === 1 ? 'white' : 'black');
+    hist = saved.hist; ply = Math.min(saved.ply | 0, hist.length - 1);
+    refresh();
+  } else newGame();
 } else {
   const shared = new URLSearchParams(location.search).get('pos');
   const p = shared && C.fromPosString(shared);
   if (p) hist = [{ board: p.board, side: p.side }];
+  else if (savedOk) {
+    hist = saved.hist; ply = Math.min(saved.ply | 0, hist.length - 1);
+    if (saved.orient) boardUi.setOrientation(saved.orient === 'black' ? 'black' : 'white');
+  }
   refresh();
   setTimeout(onboard, 600);
 }
