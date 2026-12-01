@@ -865,3 +865,5 @@ a.btn { text-decoration: none; display: inline-block; }
 .gart.nardy .nbk.w { background: radial-gradient(circle at 34% 28%, #fff, #d8d2c3); border: 2px solid #8f877a; }
 .gart.nardy .nbk.b { background: radial-gradient(circle at 34% 28%, #5a5a5a, #121212); border: 2px solid #000; }
 .gart.nardy .ndie { font-size: 38px; line-height: 1; color: #fff; text-shadow: 0 2px 4px rgba(0,0,0,.35); margin-left: 10px; -webkit-text-stroke: 1px #333; }
+/* position from photo: squares the recogniser is not sure about */
+.sq.hl-unsure::after { content: ''; position: absolute; inset: 2px; border: 3px solid #E07A1F; border-radius: 4px; z-index: 3; pointer-events: none; }
