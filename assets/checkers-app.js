@@ -105,6 +105,7 @@ function refresh(viewOnly) {
   if (pos && document.activeElement !== pos) pos.value = C.toPosString(board, side);
   $$('input[name=turn]').forEach((r) => { r.checked = +r.value === side; });
   renderMoves();
+  showOpening();
   showJudge(hist[shownIdx()].judgeText);
   $('#viewNote') && ($('#viewNote').hidden = !(PLAY && view !== null));
   if (viewOnly) return;
@@ -115,6 +116,28 @@ function refresh(viewOnly) {
   if (over) sound('end');
   if (PLAY) { playTurn(); return; }
   analyse();
+}
+
+// ---------- opening names (Russian checkers) ----------
+let OPN = null, opnLoading = null;
+function loadOpenings() {
+  if (!opnLoading) opnLoading = import('./ck-openings.js').then((m) => { OPN = { map: new Map(m.POS), names: m.NAMES }; }).catch(() => { OPN = { map: new Map(), names: {} }; });
+  return opnLoading;
+}
+async function showOpening() {
+  const box = $('#opening');
+  if (!box || VARIANT !== 'russian') return;
+  if (shownIdx() < 1) { box.hidden = true; return; }
+  if (!OPN) await loadOpenings();
+  const idx = shownIdx();
+  let id = null;
+  for (let i = Math.min(idx, hist.length - 1); i >= 1 && !id; i--) id = OPN.map.get(C.toPosString(hist[i].board, hist[i].side)) || null;
+  box.hidden = !id;
+  if (!id) return;
+  const lang = document.documentElement.lang || 'en';
+  const a = $('#openingName');
+  a.textContent = (OPN.names[id] && (OPN.names[id][lang] || OPN.names[id].en)) || id;
+  a.href = (lang !== 'en' ? '/' + lang : '') + '/checkers-openings/' + id;
 }
 
 function renderMoves() {

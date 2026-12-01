@@ -292,6 +292,8 @@ footer .legal { margin-top: 22px; }
 :root[data-theme="dark"] .jm.best, :root[data-theme="dark"] .jm.good { color: #6CC3BA; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .jm.best, :root:not([data-theme="light"]) .jm.good { color: #6CC3BA; } }
 #opening { font-size: 14px; }
+#opening a { color: inherit; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
+#opening a:hover { text-decoration-color: currentColor; }
 .tool > * { min-width: 0; }
 @media (max-width: 860px) { .tool { grid-template-columns: minmax(0, 1fr); } }
 .line .pv { min-width: 0; overflow-wrap: anywhere; }
