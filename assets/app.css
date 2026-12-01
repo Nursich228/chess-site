@@ -869,3 +869,8 @@ a.btn { text-decoration: none; display: inline-block; }
 .sq.hl-unsure::after { content: ''; position: absolute; inset: 2px; border: 3px solid #E07A1F; border-radius: 4px; z-index: 3; pointer-events: none; }
 /* play pages: looking at an earlier move */
 .view-note { margin: 8px 0 0; padding: 8px 12px; border-radius: 10px; background: color-mix(in srgb, #E07A1F 14%, transparent); color: inherit; font-size: 14px; }
+
+/* round 5: screenshots in articles */
+.post figure.shot { margin: 18px 0 22px; }
+.post figure.shot img { display: block; width: 100%; height: auto; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); }
+.post figure.shot figcaption { margin-top: 6px; font-size: 14px; color: var(--muted); text-align: center; }
