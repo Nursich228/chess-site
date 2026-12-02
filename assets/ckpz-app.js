@@ -1,6 +1,7 @@
 // Russian checkers puzzles: "White to play and win". Black's replies are compulsory captures.
 // Data: ckpz.json  {p: [[id, position, "moves", whiteMoves, gain, kingMade], ...]}
-import * as C from './checkers-engine.js';
+import * as CK from './checkers-engine.js';
+import { rules } from './draughts.js';
 import { Board } from './board.js';
 import { $, $$, sound, prefs, keepGame } from './common.js';
 import { showCount } from './counter.js';
@@ -8,6 +9,11 @@ import { showCount } from './counter.js';
 const BASE = new URL('./', import.meta.url).href;
 const box = $('.tool[data-pool]');
 const POOL = box.dataset.pool;            // daily | all | m2 | m3 | m4 | king | big
+const VARIANT = box.dataset.variant || '';  // '' = Russian checkers; english | intl | brazilian
+const C = VARIANT ? rules(VARIANT) : CK;
+const KEY = VARIANT ? 'ckpz-' + VARIANT : 'ckpz';   // prefs prefix
+const CALC = box.dataset.calc || '/checkers';
+const firstSq = (mv) => (VARIANT ? C.sqName(C.fromPosString('W:W' + mv.split(/[-x]/)[0] + ':B').board.findIndex((x) => x)) : mv.split(/[-:]/)[0]);
 const U = JSON.parse($('#pzUi').textContent);
 const LANG = document.documentElement.lang || 'en';
 const P = LANG === 'en' ? '' : '/' + LANG;
@@ -18,6 +24,7 @@ let b = null, side = 1, moves = [], step = 0, busy = false, done = false, helped
 const code = (p) => (p > 0 ? 'cw' : 'cb') + Math.abs(p);
 
 const board = new Board($('#board'), {
+  size: C.N || 8, labels: VARIANT ? (sq) => C.label(C.sqIndex(sq)) : null,
   pieceUrl: (c) => `${BASE}pieces/${c}.svg`,
   canDrag: (sq) => { if (!b || busy || done || side !== 1) return false; const p = b[C.sqIndex(sq)]; return p > 0; },
   targets: (sq) => C.generateMoves(b, side).filter((m) => C.sqName(m.from) === sq).map((m) => C.sqName(m.to)),
@@ -31,7 +38,7 @@ function show(m) {
   if (m) { m.path.forEach((s) => { h[C.sqName(s)] = 'last'; }); }
   else if (side === 1) { const caps = C.generateMoves(b, 1).filter((x) => x.captured.length); caps.forEach((x) => { h[C.sqName(x.from)] = 'hint'; }); }
   board.setHighlights(h);
-  $('#pzAnalyze').href = P + '/checkers?pos=' + encodeURIComponent(C.toPosString(b, side));
+  $('#pzAnalyze').href = P + CALC + '?pos=' + encodeURIComponent(C.toPosString(b, side));
 }
 const status = (t, cls = '') => { const el = $('#pzStatus'); el.textContent = t; el.className = 'pz-status ' + cls; };
 const lvlName = (k) => document.querySelector(`[data-level="${k}"]`)?.textContent || U.random;
@@ -101,20 +108,20 @@ function solved() {
   done = true;
   explain();
   if (helped) { status(U.shown, 'good'); return; }
-  const seen = prefs.get('ckpz-solved', []);
-  if (!seen.includes(PZ[0])) { seen.push(PZ[0]); prefs.set('ckpz-solved', seen.slice(-5000)); }
+  const seen = prefs.get(KEY + '-solved', []);
+  if (!seen.includes(PZ[0])) { seen.push(PZ[0]); prefs.set(KEY + '-solved', seen.slice(-5000)); }
   if (POOL === 'daily' && pos === -1) {
-    const days = prefs.get('ckpz-days', []);
-    if (!days.includes(today())) { days.push(today()); prefs.set('ckpz-days', days.slice(-400)); }
+    const days = prefs.get(KEY + '-days', []);
+    if (!days.includes(today())) { days.push(today()); prefs.set(KEY + '-days', days.slice(-400)); }
     status(U.solved + ' ' + U.daily_done, 'good');
   } else status(U.solved, 'good');
   stats();
 }
 function stats() {
-  const n = prefs.get('ckpz-solved', []).length;
+  const n = prefs.get(KEY + '-solved', []).length;
   let t = tpl(U.count, { n });
   if (POOL === 'daily') {
-    const days = new Set(prefs.get('ckpz-days', []));
+    const days = new Set(prefs.get(KEY + '-days', []));
     let d = today(); if (!days.has(d)) d--;
     let s = 0; while (days.has(d)) { s++; d--; }
     t += ' · ' + tpl(U.streak, { n: s });
@@ -124,7 +131,7 @@ function stats() {
 function hint() {
   if (done || busy || side !== 1) return;
   helped = true;
-  const h = {}; h[moves[step].split(/[-:]/)[0]] = 'hint';
+  const h = {}; h[firstSq(moves[step])] = 'hint';
   board.setHighlights(h);
 }
 function solution() {
@@ -154,7 +161,7 @@ function poolOf(name) {
 }
 function setPool(name) {
   list = poolOf(name);
-  const seen = new Set(prefs.get('ckpz-solved', []));
+  const seen = new Set(prefs.get(KEY + '-solved', []));
   order = shuffle(list.map((_, i) => i));
   order.sort((x, y) => (seen.has(list[x][0]) ? 1 : 0) - (seen.has(list[y][0]) ? 1 : 0));
   pos = 0;
@@ -168,7 +175,7 @@ function nextPuzzle() {
 const saved = keepGame(() => (PZ ? { id: PZ[0], pool: curPool } : null));
 let curPool = POOL;
 async function startUp() {
-  DB = await fetch(BASE + 'ckpz.json').then((r) => r.json());
+  DB = await fetch(BASE + (box.dataset.file || 'ckpz.json')).then((r) => r.json());
   if (saved && saved.id) {
     const all = DB.p; const i = all.findIndex((p) => p[0] === saved.id);
     if (i >= 0) {

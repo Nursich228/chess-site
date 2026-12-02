@@ -949,3 +949,5 @@ html.ck-open, html.ck-open body { overflow: hidden; }
 .site-stats a.st small { font-size: 12px; line-height: 1.3; color: var(--muted); }
 .site-stats .st-f { margin: 10px 0 2px; font-size: 13px; color: var(--muted); }
 @media (max-width: 760px) { .st-grid { grid-template-columns: 1fr 1fr; } }
+.coord.num { top: 2px; left: 3px; font-size: clamp(7px, 1.2vw, 10px); opacity: .85; }
+.board-10 .coord.num { font-size: clamp(6px, 1vw, 9px); }

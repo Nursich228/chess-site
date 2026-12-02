@@ -1,19 +1,24 @@
-import * as C from './checkers-engine.js';
+import * as CK from './checkers-engine.js';
+import { rules } from './draughts.js';
 import { Board } from './board.js';
 import { T, $, $$, sound, toast, copyText, prefs, onboard, keepGame, oppSwitch, pageOpp } from './common.js';
 
 const MODE = document.body.dataset.tool; // checkers | checkers-play | giveaway-play
 const PLAY = MODE.endsWith('-play');
-const VARIANT = MODE === 'giveaway-play' ? 'giveaway' : 'russian';
+// data-variant: english | intl | brazilian use draughts.js; otherwise Russian checkers (or giveaway)
+const VARIANT = document.body.dataset.variant || (MODE === 'giveaway-play' ? 'giveaway' : 'russian');
+const DV = ['english', 'intl', 'brazilian'].includes(VARIANT);
+const C = DV ? rules(VARIANT) : CK;
 C.setVariant(VARIANT);
-const PK = VARIANT === 'giveaway' ? 'gv' : 'ck'; // prefs key prefix
+const N = C.N || 8, FIRST = C.FIRST || 1;
+const PK = { giveaway: 'gv', russian: 'ck', english: 'en', intl: 'id', brazilian: 'br' }[VARIANT]; // prefs key prefix
 const BASE = new URL('./', import.meta.url).href;
 const WIN = C.SCORE_WIN;
 
 // ---------- engine worker (restartable so a new request cancels the old one) ----------
 let worker = null, busy = false, jobId = 0, jobCb = null;
 function newWorker() {
-  worker = new Worker(new URL('./checkers-worker.js', import.meta.url), { type: 'module' });
+  worker = new Worker(new URL(DV ? './draughts-worker.js' : './checkers-worker.js', import.meta.url), { type: 'module' });
   worker.onmessage = (e) => {
     const { id, partial, result } = e.data;
     if (id !== jobId || !jobCb) return;
@@ -32,7 +37,7 @@ function think(board, side, opts, cb) {
 function stopThinking() { if (busy) { worker.terminate(); newWorker(); busy = false; } jobId++; jobCb = null; }
 
 // ---------- state ----------
-let hist = [{ board: C.startBoard(), side: 1 }];
+let hist = [{ board: C.startBoard(), side: FIRST }];
 let ply = 0;
 let lastLines = [];
 let editing = false, editBoard = null, editTool = 1, editSide = 1;
@@ -57,6 +62,7 @@ function legalFrom(sq) {
 }
 
 const boardUi = new Board($('#board'), {
+  size: N, labels: DV ? (sq) => C.label(C.sqIndex(sq)) : null,
   pieceUrl: (c) => `${BASE}pieces/${c}.svg`,
   canDrag: (sq) => {
     if (editing) return false;
@@ -145,12 +151,11 @@ function renderMoves() {
   if (!box) return;
   if (hist.length < 2) { box.innerHTML = `<p class="muted">${T.no_moves}</p>`; return; }
   let html = '', num = 1;
-  const firstBlack = hist[0].side === -1;
   for (let i = 1; i < hist.length; i++) {
-    const isWhite = firstBlack ? i % 2 === 0 : i % 2 === 1;
-    if (isWhite || i === 1) html += `<span class="mnum">${num}.${!isWhite ? '..' : ''}</span>`;
+    const lead = hist[i - 1].side === FIRST; // the side that moves first in this game opens each numbered pair
+    if (lead || i === 1) html += `<span class="mnum">${num}.${!lead ? '..' : ''}</span>`;
     html += `<button type="button" class="mv${i === shownIdx() ? ' on' : ''}${hist[i].cls ? ' ' + hist[i].cls : ''}" data-ply="${i}">${hist[i].text}</button>`;
-    if (!isWhite) num++;
+    if (!lead) num++;
   }
   box.innerHTML = html;
   $$('.mv', box).forEach((b) => b.onclick = () => goTo(+b.dataset.ply));
@@ -326,7 +331,7 @@ function act(n) {
     case 'prev': goTo(shownIdx() - 1); break;
     case 'first': goTo(0); break;
     case 'last': goTo(PLAY ? ply : hist.length - 1); break;
-    case 'start': setPosition(C.startBoard(), 1); break;
+    case 'start': setPosition(C.startBoard(), FIRST); break;
     case 'clear': startEditor(true); break;
     case 'edit': startEditor(false); break;
     case 'copyfen': copyText(C.toPosString(cur().board, cur().side)); break;
@@ -372,17 +377,17 @@ function startEditor(clear) {
   if (PLAY) return;
   stopThinking();
   editing = true;
-  editBoard = clear ? new Array(64).fill(0) : cur().board.slice();
+  editBoard = clear ? new Array(N * N).fill(0) : cur().board.slice();
   editSide = cur().side;
   document.body.classList.add('editing');
   $('#editorPanel').hidden = false;
   boardUi.opts.onSquare = (sq, phase) => {
     const i = C.sqIndex(sq);
     if (!C.isDark(i)) return;
-    const row = Math.floor(i / 8);
+    const row = Math.floor(i / N);
     let t = editTool;
     if (t === 1 && row === 0) t = 2;
-    if (t === -1 && row === 7) t = -2;
+    if (t === -1 && row === N - 1) t = -2;
     if (editTool === 0 || (phase === 'down' && editBoard[i] === t)) editBoard[i] = 0;
     else editBoard[i] = t;
     boardUi.setPosition(posMap(editBoard));
@@ -408,7 +413,7 @@ $('#edDone') && ($('#edDone').onclick = () => {
 });
 $('#edCancel') && ($('#edCancel').onclick = () => stopEditor(false));
 $('#edStart') && ($('#edStart').onclick = () => { editBoard = C.startBoard(); boardUi.setPosition(posMap(editBoard)); });
-$('#edClear') && ($('#edClear').onclick = () => { editBoard = new Array(64).fill(0); boardUi.setPosition(posMap(editBoard)); });
+$('#edClear') && ($('#edClear').onclick = () => { editBoard = new Array(N * N).fill(0); boardUi.setPosition(posMap(editBoard)); });
 
 // ---------- play vs computer ----------
 const LEVELS = [
@@ -469,7 +474,7 @@ function newGame() {
   play.color = play.opp === 'human' ? 1 : c === 0 ? (Math.random() < 0.5 ? 1 : -1) : c;
   play.thinking = false;
   boardUi.setOrientation(play.color === 1 ? 'white' : 'black');
-  hist = [{ board: C.startBoard(), side: 1 }]; ply = 0; view = null;
+  hist = [{ board: C.startBoard(), side: FIRST }]; ply = 0; view = null;
   refresh();
 }
 function playUndo() {

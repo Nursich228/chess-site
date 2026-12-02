@@ -1,6 +1,6 @@
 // Lightweight board renderer for chess and checkers.
 // Squares are algebraic names ("e4"). Pieces are codes mapped to image URLs by opts.pieceUrl.
-const FILES = 'abcdefgh';
+const FILES = 'abcdefghij';
 const SVGNS = 'http://www.w3.org/2000/svg';
 
 export class Board {
@@ -9,8 +9,9 @@ export class Board {
     this.opts = Object.assign({
       orientation: 'white', coords: true, pieceUrl: (c) => c,
       canDrag: () => false, targets: () => [], onMove: () => false, onSquare: null,
-      darkOnly: false,
+      darkOnly: false, size: 8, labels: null,
     }, opts);
+    this.N = this.opts.size;
     this.position = {};
     this.selected = null;
     this.highlights = {};
@@ -24,7 +25,8 @@ export class Board {
     this.grid = document.createElement('div');
     this.grid.className = 'board-grid';
     this.squares = {};
-    for (let i = 0; i < 64; i++) {
+    if (this.N !== 8) { this.el.classList.add('board-' + this.N); this.grid.style.gridTemplateColumns = `repeat(${this.N}, minmax(0, 1fr))`; this.grid.style.gridTemplateRows = `repeat(${this.N}, minmax(0, 1fr))`; }
+    for (let i = 0; i < this.N * this.N; i++) {
       const sq = document.createElement('div');
       sq.className = 'sq';
       this.grid.appendChild(sq);
@@ -42,19 +44,23 @@ export class Board {
     const flip = this.opts.orientation === 'black';
     const cells = this.grid.children;
     this.squares = {};
-    for (let i = 0; i < 64; i++) {
-      const r = Math.floor(i / 8), c = i % 8;
-      const file = flip ? 7 - c : c;
-      const rank = flip ? r + 1 : 8 - r;
+    const N = this.N, labels = this.opts.labels;
+    for (let i = 0; i < N * N; i++) {
+      const r = Math.floor(i / N), c = i % N;
+      const file = flip ? N - 1 - c : c;
+      const rank = flip ? r + 1 : N - r;
       const name = FILES[file] + rank;
       const cell = cells[i];
       cell.dataset.sq = name;
       const dark = (file + rank) % 2 === 1;
       cell.className = 'sq ' + (dark ? 'dark' : 'light');
       cell.innerHTML = '';
-      if (this.opts.coords) {
+      if (labels) {
+        const lb = dark && labels(name);
+        if (lb) cell.insertAdjacentHTML('beforeend', `<span class="coord num">${lb}</span>`);
+      } else if (this.opts.coords) {
         if (c === 0) cell.insertAdjacentHTML('beforeend', `<span class="coord rank">${rank}</span>`);
-        if (r === 7) cell.insertAdjacentHTML('beforeend', `<span class="coord file">${FILES[file]}</span>`);
+        if (r === N - 1) cell.insertAdjacentHTML('beforeend', `<span class="coord file">${FILES[file]}</span>`);
       }
       this.squares[name] = cell;
     }
@@ -116,9 +122,10 @@ export class Board {
     const flip = this.opts.orientation === 'black';
     const file = FILES.indexOf(name[0]);
     const rank = parseInt(name.slice(1), 10);
-    const c = flip ? 7 - file : file;
-    const r = flip ? rank - 1 : 8 - rank;
-    return [c * 100 + 50, r * 100 + 50];
+    const N = this.N, k = 800 / N;
+    const c = flip ? N - 1 - file : file;
+    const r = flip ? rank - 1 : N - rank;
+    return [c * k + k / 2, r * k + k / 2];
   }
 
   drawArrows() {
