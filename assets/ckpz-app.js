@@ -3,6 +3,7 @@
 import * as C from './checkers-engine.js';
 import { Board } from './board.js';
 import { $, $$, sound, prefs, keepGame } from './common.js';
+import { showCount } from './counter.js';
 
 const BASE = new URL('./', import.meta.url).href;
 const box = $('.tool[data-pool]');
@@ -33,6 +34,7 @@ function show(m) {
   $('#pzAnalyze').href = P + '/checkers?pos=' + encodeURIComponent(C.toPosString(b, side));
 }
 const status = (t, cls = '') => { const el = $('#pzStatus'); el.textContent = t; el.className = 'pz-status ' + cls; };
+const lvlName = (k) => document.querySelector(`[data-level="${k}"]`)?.textContent || U.random;
 const level = (w) => (w <= 2 ? 'easy' : w === 3 ? 'medium' : 'hard');
 
 function load(i) {
@@ -47,6 +49,8 @@ function load(i) {
   const ex = $('#pzExplain'); ex.hidden = true; ex.innerHTML = '';
   status(U.your_move);
   stats();
+  if (list === DB.p || pos === -1) showCount('pz', parseInt(id, 36), DB.p.length);
+  else showCount('pz', i + 1, list.length, DB.p.length);
 }
 
 function play(m) {
@@ -156,7 +160,7 @@ function setPool(name) {
   pos = 0;
 }
 function nextPuzzle() {
-  if (pos === -1) { setPool('all'); $('#pzLabel').textContent = U.random; }
+  if (pos === -1) { curPool = 'all'; setPool('all'); $('#pzLabel').textContent = U.random; }
   else pos = (pos + 1) % order.length;
   load(order[pos]);
 }
@@ -167,7 +171,16 @@ async function startUp() {
   DB = await fetch(BASE + 'ckpz.json').then((r) => r.json());
   if (saved && saved.id) {
     const all = DB.p; const i = all.findIndex((p) => p[0] === saved.id);
-    if (i >= 0) { list = all; order = [i]; pos = 0; curPool = saved.pool || POOL; load(i); return; }
+    if (i >= 0) {
+      curPool = saved.pool || POOL;
+      if (curPool === 'daily') { list = all.filter((p) => p[3] <= 3); }
+      else setPool(curPool);
+      let j = list.indexOf(all[i]);
+      if (j < 0) { setPool('all'); j = i; }
+      if (curPool === 'daily') { pos = -1; $('#pzLabel').textContent = U.daily; }
+      else { order = [j, ...order.filter((x) => x !== j)]; pos = 0; if (curPool !== POOL) $('#pzLabel').textContent = curPool === 'all' ? U.random : lvlName(curPool); }
+      load(j); return;
+    }
   }
   if (POOL === 'daily') {
     list = DB.p.filter((p) => p[3] <= 3);
@@ -183,7 +196,7 @@ $('#pzNext').addEventListener('click', nextPuzzle);
 $('#pzRetry').addEventListener('click', () => { if (PZ) { const i = list.indexOf(PZ); load(i); } });
 document.querySelector('[data-act="rot90"]')?.addEventListener('click', () => board.rotate90());
 $$('[data-level]').forEach((x) => x.addEventListener('click', () => {
-  curPool = x.dataset.level; setPool(x.dataset.level); $('#pzLabel').textContent = U['lvl_' + x.dataset.level];
+  curPool = x.dataset.level; setPool(x.dataset.level); $('#pzLabel').textContent = lvlName(x.dataset.level);
   load(order[0]); $('#board').scrollIntoView({ behavior: 'smooth', block: 'center' });
 }));
 startUp();

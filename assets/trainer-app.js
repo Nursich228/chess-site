@@ -2,6 +2,7 @@
 // data-game="checkers" uses ck-trainer.json + ck-openings.js names; data-game="chess" uses op-trainer-<lang>.json.
 import { Board } from './board.js';
 import { $, $$, sound, prefs, keepGame } from './common.js';
+import { showCount } from './counter.js';
 
 const BASE = new URL('./', import.meta.url).href;
 const box = $('.tool[data-game]');
@@ -93,6 +94,7 @@ function start(l, side) {
   const nm = $('#trName'); nm.innerHTML = '';
   const a = document.createElement('a'); a.href = line.url; a.textContent = line.name; nm.appendChild(a);
   $('#trPick').value = line.id;
+  showCount('op', LINES.indexOf(line) + 1, LINES.length);
   show(null); progress();
   next();
 }

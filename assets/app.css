@@ -934,3 +934,8 @@ html.ck-open, html.ck-open body { overflow: hidden; }
 @media (prefers-reduced-motion: reduce) { .board-grid, .board-arrows { transition: none; } }
 .ibtn[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
 .ibtn.rot90 { font-variant-numeric: tabular-nums; }
+.cnt-badges { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 8px; }
+.cnt-badge { display: inline-flex; align-items: center; font-size: 13px; font-weight: 600; line-height: 1; padding: 6px 10px; border-radius: 999px; background: var(--surface-2); color: var(--ink); border: 1px solid var(--line); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.cnt-badge.main { background: var(--brass); color: #1E2B38; border-color: transparent; font-weight: 800; }
+.cnt-badges:empty { min-height: 27px; }
+@media (max-width: 480px) { .cnt-badge { font-size: 12px; padding: 5px 9px; } .cnt-badges:empty { min-height: 25px; } }

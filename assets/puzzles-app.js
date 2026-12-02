@@ -3,6 +3,8 @@ import { Chess } from './chess.js';
 import { Board } from './board.js';
 import { T, $, sound, prefs, keepGame } from './common.js';
 import { explainPuzzle, explainHtml } from './pz-explain.js';
+import { showCount } from './counter.js';
+const PZ_TOTAL = 11737;   // unique puzzles in all assets/pz files
 
 const BASE = new URL('./', import.meta.url).href;
 const box = $('.tool[data-pool]');
@@ -53,6 +55,7 @@ function load(idx) {
   show(null);
   const th = (themes || '').split(' ').filter(Boolean).map((k) => T['th_' + k + '_name']).filter(Boolean);
   $('#pzInfo').textContent = `${T.pz_rating}: ${rating}` + (th.length ? ' · ' + th.join(', ') : '');
+  showCount('pz', idx + 1, DB.p.length, PZ_TOTAL);
   status('…');
   setTimeout(() => { playUci(moves[0]); step = 1; busy = false; yourMove(); }, 650);
   stats();
