@@ -151,7 +151,7 @@ export class Board {
   runAnim(plan, paths) {
     const L = this.layer();
     this.anims = [];
-    const D = Board.SPEED, routes = [];
+    const D = Board.SPEED;
     const mk = (code, b) => {
       const img = document.createElement('img');
       img.className = 'piece anim'; img.alt = ''; img.draggable = false; img.src = this.opts.pieceUrl(code);
@@ -176,42 +176,12 @@ export class Board {
       }
       const kf = route.map((s) => { const b = this.box(s); return { transform: `translate(${b[0] - bTo[0]}px, ${b[1] - bTo[1]}px)` }; });
       const dur = D * Math.min(3, Math.max(1, (route.length - 1) * 0.75));
-      routes.push({ route, dur });
       const an = img.animate(kf, { duration: dur, easing: route.length > 2 ? 'linear' : 'cubic-bezier(.4,0,.2,1)', fill: 'both' });
       const done = () => { if (real) real.style.visibility = ''; img.remove(); };
       an.onfinish = done;
       this.anims.push({ an, img, real });
     }
-    // captured pieces fade out when the moving piece passes over them
-    const xy = (q) => [FILES.indexOf(q[0]), parseInt(q.slice(1), 10)];
-    const over = (r, sq) => {
-      const [x, y] = xy(sq);
-      for (let i = 0; i + 1 < r.length; i++) {
-        const [x1, y1] = xy(r[i]), [x2, y2] = xy(r[i + 1]);
-        const dx = x2 - x1, dy = y2 - y1;
-        if (Math.abs(dx) !== Math.abs(dy) || !dx) continue;
-        const t = (x - x1) / dx;
-        if (t > 0 && t < 1 && y1 + dy * t === y) return (i + 0.6) / (r.length - 1);
-      }
-      return -1;
-    };
-    for (const f of plan.fades) {
-      const b = this.box(f.sq); if (!b) continue;
-      const img = mk(f.code, b);
-      img.classList.add('gone');
-      L.prepend(img);
-      let at = 0.5, dur = D;
-      for (const r of routes) { const k = over(r.route, f.sq); if (k >= 0) { at = k; dur = r.dur; } else if (r.route[r.route.length - 1] === f.sq) dur = r.dur; }
-      const an = img.animate([{ opacity: 1, transform: 'scale(1)' }, { opacity: 0, transform: 'scale(.6)' }], { duration: Math.min(D, 220), delay: dur * at, easing: 'ease-in', fill: 'both' });
-      this.anims.push({ an, img });
-    }
-    // pieces coming back when stepping backwards (un-capture)
-    for (const sq of plan.appear || []) {
-      const real = this.squares[sq] && this.squares[sq].querySelector('.piece');
-      if (!real) continue;
-      const an = real.animate([{ opacity: 0, transform: 'scale(.6)' }, { opacity: 1, transform: 'scale(1)' }], { duration: Math.min(D, 220), delay: D * 0.4, easing: 'ease-out', fill: 'backwards' });
-      this.anims.push({ an, img: { remove() {} } });
-    }
+    // captured pieces simply vanish at once (no fade), pieces coming back on "Back" appear at once
     for (const x of this.anims) if (!x.an.onfinish) x.an.onfinish = () => x.img.remove();
   }
   stopAnim() {
@@ -234,7 +204,7 @@ export class Board {
     }
     const P = Object.values(this.position);
     const url = (c) => this.opts.pieceUrl(c);
-    const side = (taken, adv) => `<span class="cap-side">${taken}${adv > 0 ? `<b class="cap-adv">+${adv}</b>` : ''}</span>`;
+    const side = (taken, adv) => `<span class="cap-side${taken ? ' has' : ''}">${taken}${adv > 0 ? `<b class="cap-adv">+${adv}</b>` : ''}</span>`;
     let html;
     if (kind === 'chess') {
       const INIT = { p: 8, n: 2, b: 2, r: 2, q: 1 }, VAL = { p: 1, n: 3, b: 3, r: 5, q: 9 };

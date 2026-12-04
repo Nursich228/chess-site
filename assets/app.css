@@ -958,7 +958,10 @@ html.ck-open, html.ck-open body { overflow: hidden; }
 /* captured pieces under the board */
 .captured { display: flex; justify-content: space-between; gap: 10px; min-height: 26px; align-items: center; padding: 2px 4px; }
 .captured[hidden] { display: flex !important; visibility: hidden; }
-.cap-side { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.cap-side { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; min-width: 0; border-radius: 8px; padding: 2px 8px; }
+/* light chip behind the pieces so black pieces never melt into a dark page */
+.cap-side.has { background: #E4E8EE; box-shadow: inset 0 0 0 1px rgba(30, 43, 56, .12); }
+.cap-side.has .cap-adv, .cap-side.has .cap-n { color: #4A5868; }
 .cap-side + .cap-side { justify-content: flex-end; }
 .cap-grp { display: inline-flex; }
 .cap-grp img { width: 22px; height: 22px; margin-right: -8px; }
