@@ -7,6 +7,9 @@ const W = {
   es: { pz: { one: 'problema', other: 'problemas' }, op: { one: 'apertura', other: 'aperturas' }, no: 'n.º ', pzN: 'Problema', opN: 'Apertura', of: 'de', total: '{n} {w} en total' },
   fr: { pz: { one: 'problème', other: 'problèmes' }, op: { one: 'ouverture', other: 'ouvertures' }, no: 'n° ', pzN: 'Problème', opN: 'Ouverture', of: 'sur', total: '{n} {w} au total' },
   de: { pz: { one: 'Aufgabe', other: 'Aufgaben' }, op: { one: 'Eröffnung', other: 'Eröffnungen' }, no: 'Nr. ', pzN: 'Aufgabe', opN: 'Eröffnung', of: 'von', total: '{n} {w} gesamt' },
+  pt: { pz: { one: 'problema', other: 'problemas' }, op: { one: 'abertura', other: 'aberturas' }, no: 'n.º ', pzN: 'Problema', opN: 'Abertura', of: 'de', total: '{n} {w} no total' },
+  it: { pz: { one: 'problema', other: 'problemi' }, op: { one: 'apertura', other: 'aperture' }, no: 'n. ', pzN: 'Problema', opN: 'Apertura', of: 'di', total: '{n} {w} in totale' },
+  pl: { pz: { one: 'zadanie', few: 'zadania', many: 'zadań', other: 'zadania' }, op: { one: 'debiut', few: 'debiuty', many: 'debiutów', other: 'debiutu' }, no: 'nr ', pzN: 'Zadanie', opN: 'Debiut', of: 'z', total: 'w bazie {n} {w}' },
 }[LANG] || null;
 const fmt = (n) => Number(n).toLocaleString(LANG);
 const word = (kind, n) => { const f = W[kind]; return f[PR.select(n)] || f.other; };

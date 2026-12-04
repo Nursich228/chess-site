@@ -3,6 +3,9 @@ import { T, $, $$, sound, toast, prefs } from './common.js';
 
 const LANG = document.documentElement.lang || 'en';
 const S = {
+  pt: {"your_attack": "Sua vez: jogue uma carta", "your_throw": "Acrescente uma carta ou toque em “Pronto”", "your_defend": "Cubra as cartas, transfira ou pegue-as", "your_give": "Acrescente mais cartas ou toque em “Deixa pegar”", "cpu": "O computador está pensando…", "cpu_attacks": "O computador ataca", "cpu_beat": "O computador cobriu sua carta", "cpu_threw": "O computador acrescentou uma carta", "cpu_transfer": "O computador transferiu o ataque para você!", "cpu_take": "O computador pega as cartas", "you_transfer": "Você transferiu o ataque para o computador", "bito": "Descartadas", "you_took": "Você pegou as cartas", "cpu_took": "O computador pegou as cartas", "win": "Você venceu! O computador é o durak", "lose": "Você é o durak", "draw": "Empate: os dois ficaram sem cartas", "take": "Pegar", "done": "Pronto", "give": "Deixa pegar", "transfer": "Transferir", "bad_throw": "Só dá para acrescentar cartas de um valor que já está na mesa", "bad_limit": "Não dá para acrescentar mais cartas", "bad_beat": "Esta carta não cobre nenhuma carta da mesa", "not_turn": "É a vez do computador", "pick_target": "Escolha qual carta cobrir", "deck": "Baralho", "out": "Descarte", "cpu_name": "Computador", "you": "Você", "trump": "Trunfo", "none_out": "Nada descartado ainda", "first_you": "Você tem o trunfo mais baixo, então começa", "first_cpu": "O computador tem o trunfo mais baixo, então começa"},
+  it: {"your_attack": "Tocca a te: gioca una carta", "your_throw": "Aggiungi una carta o premi “Fatto”", "your_defend": "Copri le carte, passa o prendile", "your_give": "Aggiungi altre carte o premi “Lascia prendere”", "cpu": "Il computer sta pensando…", "cpu_attacks": "Attacca il computer", "cpu_beat": "Il computer ha coperto la tua carta", "cpu_threw": "Il computer ha aggiunto una carta", "cpu_transfer": "Il computer ti ha passato l’attacco!", "cpu_take": "Il computer prende le carte", "you_transfer": "Hai passato l’attacco al computer", "bito": "Scartate", "you_took": "Hai preso le carte", "cpu_took": "Il computer ha preso le carte", "win": "Hai vinto! Il durak è il computer", "lose": "Sei tu il durak", "draw": "Patta: siete rimasti entrambi senza carte", "take": "Prendi", "done": "Fatto", "give": "Lascia prendere", "transfer": "Passa", "bad_throw": "Puoi aggiungere solo carte di un valore già sul tavolo", "bad_limit": "Non si possono aggiungere altre carte", "bad_beat": "Questa carta non copre nessuna carta sul tavolo", "not_turn": "Tocca al computer", "pick_target": "Scegli quale carta coprire", "deck": "Mazzo", "out": "Scarti", "cpu_name": "Computer", "you": "Tu", "trump": "Briscola", "none_out": "Ancora niente scartato", "first_you": "Hai la briscola più bassa, quindi inizi tu", "first_cpu": "Il computer ha la briscola più bassa, quindi inizia lui"},
+  pl: {"your_attack": "Twój ruch: zagraj kartę", "your_throw": "Dorzuć kartę albo naciśnij „Gotowe”", "your_defend": "Przebij karty, przekaż albo je weź", "your_give": "Dorzuć więcej albo naciśnij „Niech bierze”", "cpu": "Komputer myśli…", "cpu_attacks": "Komputer atakuje", "cpu_beat": "Komputer przebił twoją kartę", "cpu_threw": "Komputer dorzucił kartę", "cpu_transfer": "Komputer przekazał ci atak!", "cpu_take": "Komputer bierze karty", "you_transfer": "Przekazałeś atak komputerowi", "bito": "Odrzucone", "you_took": "Wziąłeś karty", "cpu_took": "Komputer wziął karty", "win": "Wygrałeś! Durakiem jest komputer", "lose": "To ty jesteś durakiem", "draw": "Remis: obu skończyły się karty", "take": "Biorę", "done": "Gotowe", "give": "Niech bierze", "transfer": "Przekaż", "bad_throw": "Możesz dorzucać tylko karty o wartości, która już jest na stole", "bad_limit": "Nie można dorzucić więcej kart", "bad_beat": "Ta karta nie przebija żadnej karty na stole", "not_turn": "Teraz ruch komputera", "pick_target": "Wybierz, którą kartę przebić", "deck": "Talia", "out": "Odrzut", "cpu_name": "Komputer", "you": "Ty", "trump": "Atut", "none_out": "Nic jeszcze nie odrzucono", "first_you": "Masz najniższy atut, więc zaczynasz", "first_cpu": "Komputer ma najniższy atut, więc zaczyna"},
   ru: { your_attack: 'Ваш ход: положите карту', your_throw: 'Подкиньте карту или нажмите «Бито»', your_defend: 'Отбивайтесь, переведите или возьмите', your_give: 'Подкиньте ещё или нажмите «Пусть берёт»',
     cpu: 'Компьютер думает…', cpu_attacks: 'Компьютер ходит', cpu_beat: 'Компьютер отбился', cpu_threw: 'Компьютер подкинул', cpu_transfer: 'Компьютер перевёл на вас!', cpu_take: 'Компьютер берёт карты',
     you_transfer: 'Вы перевели ход на компьютер', bito: 'Бито', you_took: 'Вы взяли карты', cpu_took: 'Компьютер взял карты',
@@ -55,6 +58,7 @@ function sortHand(h) {
   return h.slice().sort((a, b) => key(a) - key(b));
 }
 
+let prevTable = new Set(), prevMine = new Set();
 function render() {
   // opponent
   const opp = g.hands[1].length;
@@ -71,6 +75,21 @@ function render() {
   const targets = sel !== null ? D.legal(g, 0).filter((m) => m.type === 'beat' && m.card === sel).map((m) => m.target) : [];
   $('#table').innerHTML = g.table.map((p, i) => `<div class="dk-pair${targets.includes(i) ? ' target' : ''}" data-i="${i}">${cardHtml(p.a, 'a')}${p.d !== null ? cardHtml(p.d, 'd') : ''}</div>`).join('');
   $$('#table .dk-pair').forEach((el) => { el.onclick = () => clickTable(+el.dataset.i); });
+  // cards that just landed on the table slide in from the hand they came from (eye can follow the move)
+  {
+    const nowT = [];
+    g.table.forEach((x, i) => { nowT.push([x.a, i, 0]); if (x.d !== null) nowT.push([x.d, i, 1]); });
+    const pairs = $$('#table .dk-pair');
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) for (const [c, i, k] of nowT) {
+      if (prevTable.has(c)) continue;
+      const el = pairs[i] && pairs[i].children[k];
+      if (!el || !el.animate) continue;
+      const mine = prevMine.has(c);
+      el.animate([{ transform: `translateY(${mine ? 140 : -140}px) scale(.8)`, opacity: 0.2 }, { transform: 'none', opacity: 1 }], { duration: 340, easing: 'cubic-bezier(.3,.7,.3,1)' });
+    }
+    prevTable = new Set(nowT.map((x) => x[0]));
+    prevMine = new Set(g.hands[0]);
+  }
   // my hand
   const myTurn = D.toAct(g) === 0 && !busy;
   const playable = new Set(myTurn ? D.legal(g, 0).filter((m) => m.card !== undefined).map((m) => m.card) : []);

@@ -62,6 +62,7 @@ function legalFrom(sq) {
 }
 
 const boardUi = new Board($('#board'), {
+  captured: 'checkers',
   size: N, labels: DV ? (sq) => C.label(C.sqIndex(sq)) : null,
   pieceUrl: (c) => `${BASE}pieces/${c}.svg`,
   canDrag: (sq) => {
@@ -95,7 +96,8 @@ function pushMove(m) {
 // ---------- rendering ----------
 function refresh(viewOnly) {
   const { board, side, move } = hist[shownIdx()];
-  boardUi.setPosition(editing ? posMap(editBoard) : posMap(board));
+  const near = [hist[shownIdx()], hist[shownIdx() + 1]].filter((x) => x && x.move).map((x) => x.move.path.map((q) => C.sqName(q)));
+  boardUi.setPosition(editing ? posMap(editBoard) : posMap(board), { paths: near });
   const h = {};
   if (move && !editing) {
     move.path.forEach((s) => { h[C.sqName(s)] = 'last'; });

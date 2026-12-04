@@ -33,7 +33,7 @@ const board = new Board($('#board'), {
 
 function show(m) {
   const map = {}; b.forEach((p, i) => { if (p) map[C.sqName(i)] = code(p); });
-  board.setPosition(map);
+  board.setPosition(map, { paths: m ? [m.path.map((q) => C.sqName(q))] : [] });
   const h = {};
   if (m) { m.path.forEach((s) => { h[C.sqName(s)] = 'last'; }); }
   else if (side === 1) { const caps = C.generateMoves(b, 1).filter((x) => x.captured.length); caps.forEach((x) => { h[C.sqName(x.from)] = 'hint'; }); }

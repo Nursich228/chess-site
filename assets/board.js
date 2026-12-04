@@ -41,6 +41,7 @@ export class Board {
   }
 
   layout() {
+    this.stopAnim();
     const flip = this.opts.orientation === 'black';
     const cells = this.grid.children;
     this.squares = {};
@@ -84,7 +85,178 @@ export class Board {
   rotate90() { this.setRotation((this.rot || 0) + 90); }
   flip() { this.setOrientation(this.opts.orientation === 'white' ? 'black' : 'white'); }
 
-  setPosition(pos) { this.position = Object.assign({}, pos); this.selected = null; this.render(); }
+  // opts.paths: optional lists of squares a piece travelled through (checkers multi-captures),
+  // used to animate along the real route instead of a straight line.
+  setPosition(pos, o = {}) {
+    const old = this.position;
+    this.position = Object.assign({}, pos);
+    this.selected = null;
+    const same = Object.keys(old).length === Object.keys(this.position).length && Object.keys(old).every((k) => old[k] === this.position[k]);
+    if (!same) this.stopAnim();
+    const plan = same ? null : (o.instant ? null : this.planAnim(old, this.position));
+    this.render();
+    if (plan) this.runAnim(plan, o.paths || []);
+    this.drawCaptured();
+  }
+
+  // ---------- move animation ----------
+  static colorOf(c) { return c && c[0] === 'c' ? c[1] : c && c[0]; }
+  planAnim(a, b) {
+    if (typeof Element === 'undefined' || !Element.prototype.animate) return null;
+    if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) return null;
+    const gone = [], came = [];
+    for (const s of new Set([...Object.keys(a), ...Object.keys(b)])) {
+      if (a[s] === b[s]) continue;
+      if (a[s]) gone.push(s);
+      if (b[s]) came.push(s);
+    }
+    if (!came.length || came.length > 14 || gone.length > 14) return null; // jumps of many moves: no animation
+    const moves = [], used = new Set(), appear = [];
+    const dist = (x, y) => Math.abs(FILES.indexOf(x[0]) - FILES.indexOf(y[0])) + Math.abs(parseInt(x.slice(1), 10) - parseInt(y.slice(1), 10));
+    for (const to of came) {
+      const code = b[to], col = Board.colorOf(code);
+      let best = null;
+      for (const pass of [0, 1]) { // same piece first; then same colour (promotion / crowning)
+        for (const from of gone) {
+          if (used.has(from) || b[from] === a[from]) continue;
+          if (pass === 0 ? a[from] !== code : Board.colorOf(a[from]) !== col) continue;
+          if (a[from] && b[from] && Board.colorOf(b[from]) === col) continue;
+          if (!best || dist(from, to) < dist(best, to)) best = from;
+        }
+        if (best) break;
+      }
+      if (!best) { appear.push(to); continue; }
+      used.add(best);
+      moves.push({ from: best, to, code: a[best] });
+    }
+    if (!moves.length || moves.length > 2) return null;
+    if (this.dragged) {
+      const d = this.dragged; this.dragged = null;
+      for (const m of moves) if (m.from === d.from && m.to === d.to) m.skip = true;
+    }
+    // pieces that disappeared (captured), including the one that stood on the capture square
+    const fades = [];
+    for (const s of gone) if (!used.has(s)) fades.push({ sq: s, code: a[s] });
+    return { moves, fades, appear };
+  }
+  layer() {
+    if (!this.animLayer) {
+      this.animLayer = document.createElement('div');
+      this.animLayer.className = 'board-anim';
+      this.el.appendChild(this.animLayer);
+    }
+    return this.animLayer;
+  }
+  box(sq) { const c = this.squares[sq]; return c ? [c.offsetLeft, c.offsetTop, c.offsetWidth] : null; }
+  runAnim(plan, paths) {
+    const L = this.layer();
+    this.anims = [];
+    const D = Board.SPEED, routes = [];
+    const mk = (code, b) => {
+      const img = document.createElement('img');
+      img.className = 'piece anim'; img.alt = ''; img.draggable = false; img.src = this.opts.pieceUrl(code);
+      const pad = b[2] * 0.04;
+      Object.assign(img.style, { left: b[0] + pad + 'px', top: b[1] + pad + 'px', width: b[2] * 0.92 + 'px', height: b[2] * 0.92 + 'px' });
+      L.appendChild(img);
+      return img;
+    };
+    for (const m of plan.moves) {
+      if (m.skip) continue;
+      const bTo = this.box(m.to), bFrom = this.box(m.from);
+      if (!bTo || !bFrom) continue;
+      const real = this.squares[m.to].querySelector('.piece');
+      if (real) real.style.visibility = 'hidden';
+      const img = mk(m.code, bTo);
+      // route: a matching checkers path (forwards or backwards), otherwise a straight line
+      let route = [m.from, m.to];
+      for (const p of paths) {
+        if (!p || p.length < 3) continue;
+        if (p[0] === m.from && p[p.length - 1] === m.to) route = p;
+        else if (p[p.length - 1] === m.from && p[0] === m.to) route = [...p].reverse();
+      }
+      const kf = route.map((s) => { const b = this.box(s); return { transform: `translate(${b[0] - bTo[0]}px, ${b[1] - bTo[1]}px)` }; });
+      const dur = D * Math.min(3, Math.max(1, (route.length - 1) * 0.75));
+      routes.push({ route, dur });
+      const an = img.animate(kf, { duration: dur, easing: route.length > 2 ? 'linear' : 'cubic-bezier(.4,0,.2,1)', fill: 'both' });
+      const done = () => { if (real) real.style.visibility = ''; img.remove(); };
+      an.onfinish = done;
+      this.anims.push({ an, img, real });
+    }
+    // captured pieces fade out when the moving piece passes over them
+    const xy = (q) => [FILES.indexOf(q[0]), parseInt(q.slice(1), 10)];
+    const over = (r, sq) => {
+      const [x, y] = xy(sq);
+      for (let i = 0; i + 1 < r.length; i++) {
+        const [x1, y1] = xy(r[i]), [x2, y2] = xy(r[i + 1]);
+        const dx = x2 - x1, dy = y2 - y1;
+        if (Math.abs(dx) !== Math.abs(dy) || !dx) continue;
+        const t = (x - x1) / dx;
+        if (t > 0 && t < 1 && y1 + dy * t === y) return (i + 0.6) / (r.length - 1);
+      }
+      return -1;
+    };
+    for (const f of plan.fades) {
+      const b = this.box(f.sq); if (!b) continue;
+      const img = mk(f.code, b);
+      img.classList.add('gone');
+      L.prepend(img);
+      let at = 0.5, dur = D;
+      for (const r of routes) { const k = over(r.route, f.sq); if (k >= 0) { at = k; dur = r.dur; } else if (r.route[r.route.length - 1] === f.sq) dur = r.dur; }
+      const an = img.animate([{ opacity: 1, transform: 'scale(1)' }, { opacity: 0, transform: 'scale(.6)' }], { duration: Math.min(D, 220), delay: dur * at, easing: 'ease-in', fill: 'both' });
+      this.anims.push({ an, img });
+    }
+    // pieces coming back when stepping backwards (un-capture)
+    for (const sq of plan.appear || []) {
+      const real = this.squares[sq] && this.squares[sq].querySelector('.piece');
+      if (!real) continue;
+      const an = real.animate([{ opacity: 0, transform: 'scale(.6)' }, { opacity: 1, transform: 'scale(1)' }], { duration: Math.min(D, 220), delay: D * 0.4, easing: 'ease-out', fill: 'backwards' });
+      this.anims.push({ an, img: { remove() {} } });
+    }
+    for (const x of this.anims) if (!x.an.onfinish) x.an.onfinish = () => x.img.remove();
+  }
+  stopAnim() {
+    if (!this.anims) return;
+    for (const x of this.anims) { try { x.an.cancel(); } catch (e) { /* ignore */ } x.img.remove(); if (x.real) x.real.style.visibility = ''; }
+    this.anims = null;
+  }
+
+  // ---------- captured pieces under the board ----------
+  // opts.captured: 'chess' | 'checkers' (count from the full starting set)
+  drawCaptured() {
+    const kind = this.opts.captured;
+    if (!kind) return;
+    if (!this.capEl) {
+      this.capEl = document.createElement('div');
+      this.capEl.className = 'captured';
+      this.capEl.setAttribute('aria-label', 'Captured');
+      const anchor = this.el.closest('.board-wrap') || this.el;
+      anchor.after(this.capEl);
+    }
+    const P = Object.values(this.position);
+    const url = (c) => this.opts.pieceUrl(c);
+    const side = (taken, adv) => `<span class="cap-side">${taken}${adv > 0 ? `<b class="cap-adv">+${adv}</b>` : ''}</span>`;
+    let html;
+    if (kind === 'chess') {
+      const INIT = { p: 8, n: 2, b: 2, r: 2, q: 1 }, VAL = { p: 1, n: 3, b: 3, r: 5, q: 9 };
+      const cnt = (col, t) => P.filter((c) => c === col + t).length;
+      const lost = (col) => Object.keys(INIT).map((t) => {
+        const k = Math.max(0, INIT[t] - cnt(col, t));
+        return k ? `<span class="cap-grp">${Array.from({ length: k }, () => `<img src="${url(col + t)}" alt="">`).join('')}</span>` : '';
+      }).join('');
+      const mat = (col) => Object.keys(VAL).reduce((s, t) => s + VAL[t] * cnt(col, t), 0);
+      const d = mat('w') - mat('b');
+      // left: black pieces taken by White, right: white pieces taken by Black
+      html = side(lost('b'), d) + side(lost('w'), -d);
+    } else {
+      const start = this.N === 10 ? 20 : 12;
+      const cnt = (col) => P.filter((c) => Board.colorOf(c) === col).length;
+      const lostOf = (col) => Math.max(0, start - cnt(col));
+      const one = (col) => { const k = lostOf(col); return k ? `<span class="cap-grp"><img src="${url('c' + col + '1')}" alt=""><b class="cap-n">×${k}</b></span>` : ''; };
+      html = side(one('b'), lostOf('b') - lostOf('w')) + side(one('w'), lostOf('w') - lostOf('b'));
+    }
+    this.capEl.innerHTML = html;
+    this.capEl.hidden = !this.capEl.querySelector('img');
+  }
 
   setHighlights(h) { this.highlights = h || {}; this.render(); }
 
@@ -222,14 +394,16 @@ export class Board {
       if (!drag) return;
       const d = drag; drag = null;
       if (!d.moved) return; // simple click: keep selection
+      this.dragged = null;
       d.ghost.remove();
       d.img.style.opacity = '';
       const to = this.squareAt(e.clientX, e.clientY);
       this.selected = null;
-      if (to && to !== d.from && this.opts.targets(d.from).includes(to)) this.opts.onMove(d.from, to);
+      if (to && to !== d.from && this.opts.targets(d.from).includes(to)) { this.dragged = { from: d.from, to }; this.opts.onMove(d.from, to); setTimeout(() => { this.dragged = null; }, 400); }
       this.render();
     };
     this.grid.addEventListener('pointerup', end);
     this.grid.addEventListener('pointercancel', end);
   }
 }
+Board.SPEED = 330; // ms per move: slow enough for the eye to follow

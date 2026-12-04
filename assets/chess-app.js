@@ -26,6 +26,7 @@ const shownIdx = () => (MODE === 'play' && view !== null ? view : ply);
 
 // ---------- board ----------
 const board = new Board($('#board'), {
+  captured: 'chess',
   pieceUrl: (c) => `${BASE}pieces/${c}.svg`,
   canDrag: (sq) => {
     if (editing) return false;
@@ -472,7 +473,7 @@ function judgeLastMove() {
 // ---------- opening names (Lichess chess-openings, CC0) ----------
 let openings = null, openingsLoading = null;
 function loadOpenings() {
-  if (!openingsLoading) openingsLoading = fetch(BASE + (['ru', 'es', 'fr', 'de'].includes(document.documentElement.lang) ? 'openings-' + document.documentElement.lang + '.json' : 'openings.json')).then((r) => r.json()).then((d) => { openings = d; }).catch(() => { openings = {}; });
+  if (!openingsLoading) openingsLoading = fetch(BASE + (['ru', 'es', 'fr', 'de', 'pt', 'it', 'pl'].includes(document.documentElement.lang) ? 'openings-' + document.documentElement.lang + '.json' : 'openings.json')).then((r) => r.json()).then((d) => { openings = d; }).catch(() => { openings = {}; });
   return openingsLoading;
 }
 function translateOpening(name) {

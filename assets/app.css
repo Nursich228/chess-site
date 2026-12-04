@@ -951,3 +951,21 @@ html.ck-open, html.ck-open body { overflow: hidden; }
 @media (max-width: 760px) { .st-grid { grid-template-columns: 1fr 1fr; } }
 .coord.num { top: 2px; left: 3px; font-size: clamp(7px, 1.2vw, 10px); opacity: .85; }
 .board-10 .coord.num { font-size: clamp(6px, 1vw, 9px); }
+/* move animation layer (turns with the board) */
+.board-anim { position: absolute; inset: 0; pointer-events: none; z-index: 4; transform: rotate(var(--board-rot, 0deg)); transition: transform .35s ease; }
+.board-anim .piece { position: absolute; z-index: 3; pointer-events: none; will-change: transform; filter: drop-shadow(0 3px 4px rgba(0, 0, 0, .25)); }
+.board-anim .piece.gone { z-index: 1; filter: none; }
+/* captured pieces under the board */
+.captured { display: flex; justify-content: space-between; gap: 10px; min-height: 26px; align-items: center; padding: 2px 4px; }
+.captured[hidden] { display: flex !important; visibility: hidden; }
+.cap-side { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.cap-side + .cap-side { justify-content: flex-end; }
+.cap-grp { display: inline-flex; }
+.cap-grp img { width: 22px; height: 22px; margin-right: -8px; }
+.cap-grp img:last-of-type { margin-right: 0; }
+.cap-grp + .cap-grp { margin-left: 2px; }
+.cap-n { font-size: 13px; margin-left: 3px; color: var(--muted, #6b7785); }
+.cap-adv { font-size: 13px; font-weight: 700; color: var(--muted, #6b7785); margin-left: 2px; }
+/* no double-tap zoom on buttons and the board: fast repeated taps (back / forward) must not zoom the page */
+html, body, button, .btn, .ibtn, a, input, select, label, .bar, [data-act] { touch-action: manipulation; }
+.board { touch-action: none; }

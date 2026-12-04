@@ -4,6 +4,9 @@ import { $, $$, sound, prefs, keepGame } from './common.js';
 
 const LANG = document.documentElement.lang || 'en';
 const S = {
+  pt: {"your_move": "Sua vez", "thinking": "O computador está pensando…", "you_win": "Você venceu!", "cpu_win": "O computador venceu", "draw": "Empate", "r_corner": "todas as peças chegaram ao canto oposto", "r_both": "os dois jogadores preencheram os cantos no mesmo número de lances", "r_stall": "uma peça ainda estava no próprio canto depois do lance 40", "r_long": "a partida durou demais", "chance_you": "O computador preencheu o seu canto. Você tem um último lance: preencha o canto dele agora para empatar.", "chance_cpu": "Você preencheu o canto! O computador tem um último lance para empatar.", "home_left": "Ainda no seu canto: {k} · lance {n} de 40", "home_done": "Todas as peças saíram do seu canto · lance {n}", "no_moves": "Ainda não há lances", "pass": "passa"},
+  it: {"your_move": "Tocca a te", "thinking": "Il computer sta pensando…", "you_win": "Hai vinto!", "cpu_win": "Vince il computer", "draw": "Patta", "r_corner": "tutti i pezzi hanno raggiunto l’angolo opposto", "r_both": "entrambi hanno riempito gli angoli nello stesso numero di mosse", "r_stall": "un pezzo era ancora nel proprio angolo dopo la mossa 40", "r_long": "la partita è durata troppo", "chance_you": "Il computer ha riempito il tuo angolo. Hai un’ultima mossa: riempi ora il suo angolo per pattare.", "chance_cpu": "Hai riempito l’angolo! Il computer ha un’ultima mossa per pattare.", "home_left": "Ancora nel tuo angolo: {k} · mossa {n} di 40", "home_done": "Tutti i pezzi hanno lasciato il tuo angolo · mossa {n}", "no_moves": "Ancora nessuna mossa", "pass": "passa"},
+  pl: {"your_move": "Twój ruch", "thinking": "Komputer myśli…", "you_win": "Wygrałeś!", "cpu_win": "Wygrywa komputer", "draw": "Remis", "r_corner": "wszystkie pionki dotarły do przeciwległego rogu", "r_both": "obaj gracze wypełnili rogi w tej samej liczbie ruchów", "r_stall": "pionek wciąż był we własnym rogu po 40. ruchu", "r_long": "partia trwała zbyt długo", "chance_you": "Komputer wypełnił twój róg. Masz ostatni ruch: wypełnij teraz jego róg, by zremisować.", "chance_cpu": "Wypełniłeś róg! Komputer ma ostatni ruch na remis.", "home_left": "Wciąż w twoim rogu: {k} · ruch {n} z 40", "home_done": "Wszystkie pionki opuściły twój róg · ruch {n}", "no_moves": "Nie ma jeszcze ruchów", "pass": "pas"},
   ru: { your_move: 'Ваш ход', thinking: 'Компьютер думает…', you_win: 'Вы победили!', cpu_win: 'Победил компьютер', draw: 'Ничья',
     r_corner: 'все шашки заняли чужой угол', r_both: 'оба игрока заняли углы за одинаковое число ходов', r_stall: 'после 40-го хода в своём углу осталась шашка', r_long: 'партия слишком затянулась',
     chance_you: 'Компьютер занял ваш угол. У вас последний ход: займите свой угол — и будет ничья.', chance_cpu: 'Вы заняли угол! У компьютера последний ход, чтобы свести вничью.',
@@ -84,7 +87,8 @@ function posMap(b) { const o = {}; b.forEach((p, i) => { if (p) o[K.sqName(i)] =
 
 function drawPos(i) {
   const g = hist[i];
-  boardUi.setPosition(posMap(g.board));
+  const near = [hist[i], hist[i + 1]].filter((x) => x && x.move).map((x) => x.move.path.map((q) => K.sqName(q)));
+  boardUi.setPosition(posMap(g.board), { paths: near });
   const h = {};
   for (const i of R.home(1)) h[K.sqName(i)] = 'goalw';
   for (const i of R.home(-1)) h[K.sqName(i)] = 'goalb';

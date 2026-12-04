@@ -25,7 +25,8 @@ const board = new Board($('#board'), { pieceUrl: (c) => `${BASE}pieces/${c}.svg`
 function show() {
   const map = {};
   boards[ply].forEach((p, i) => { if (p) map[C.sqName(i)] = code(p); });
-  board.setPosition(map);
+  const near = [played[ply], played[ply + 1]].filter(Boolean).map((x) => x.path.map((q) => C.sqName(q)));
+  board.setPosition(map, { paths: near });
   const h = {}; const m = played[ply];
   if (m) { m.path.forEach((s) => { h[C.sqName(s)] = 'last'; }); m.captured.forEach((s) => { h[C.sqName(s)] = 'last'; }); }
   board.setHighlights(h);
