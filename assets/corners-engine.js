@@ -164,11 +164,12 @@ function gain(m, side, R) {
 }
 function order(moves, b, side, R) { return moves.sort((x, y) => gain(y, side, R) - gain(x, side, R)); }
 
-// choose a move. opts: {maxDepth, timeMs, random, seen: Set of board keys to avoid}
-export function bestMove(b, side, R, opts = {}) {
+// every move with its value for `side`, best first. All moves are searched to the same depth
+// (as deep as the time allows). opts: {maxDepth, timeMs, seen: Set of board keys to avoid}
+export function scoreMoves(b, side, R, opts = {}) {
   const moves = order(generateMoves(b, side, R), b, side, R);
-  if (!moves.length) return null;
-  const { maxDepth = 2, timeMs = 800, random = 0, seen = null } = opts;
+  if (!moves.length) return [];
+  const { maxDepth = 2, timeMs = 800, seen = null } = opts;
   deadline = Date.now() + timeMs; stopped = false; nodes = 0;
   let scored = moves.map((m) => ({ m, v: 0 }));
   for (let d = 1; d <= maxDepth; d++) {
@@ -185,6 +186,14 @@ export function bestMove(b, side, R, opts = {}) {
     scored = cur.concat(scored.filter((s) => !cur.some((c) => c.m === s.m)));
     if (stopped) break;
   }
+  return scored;
+}
+
+// choose a move. opts: {maxDepth, timeMs, random, seen: Set of board keys to avoid}
+export function bestMove(b, side, R, opts = {}) {
+  const scored = scoreMoves(b, side, R, opts);
+  if (!scored.length) return null;
+  const { random = 0 } = opts;
   let pick = scored[0];
   if (random && scored.length > 1 && Math.random() < random) {
     const k = Math.min(scored.length, 5);

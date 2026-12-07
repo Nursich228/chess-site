@@ -620,9 +620,9 @@ function loadPgn(text) {
 }
 
 const fenBtn = $('#fenLoad');
-if (fenBtn) fenBtn.onclick = () => loadFen($('#fen').value.trim());
+if (fenBtn) fenBtn.onclick = () => loadFen($('#fen').value.replace(/\s+/g, ' ').trim());
 const fenInput = $('#fen');
-if (fenInput) fenInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') loadFen(fenInput.value.trim()); });
+if (fenInput) fenInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); loadFen(fenInput.value.replace(/\s+/g, ' ').trim()); } });
 const pgnApply = $('#pgnApply');
 if (pgnApply) pgnApply.onclick = () => { if (loadPgn($('#pgnText').value)) $('#pgnDialog').close(); };
 

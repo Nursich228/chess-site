@@ -270,3 +270,51 @@ initVoteCard();
 
 // feedback button: keep its name as a tooltip when only the icon is shown
 document.querySelectorAll('.fab').forEach((b) => { const t = b.textContent.trim(); if (t) { if (!b.title) b.title = t; b.setAttribute('aria-label', t); } });
+
+// phone: one line with the game settings right under the status (they live further down the page)
+(function settingsChip() {
+  const status = document.getElementById('playStatus');
+  const aside = document.querySelector('aside.panel');
+  if (!status || !aside) return;
+  const lang = document.documentElement.lang || 'en';
+  const L = { ru: ['уровень', 'изменить'], en: ['level', 'change'], es: ['nivel', 'cambiar'], fr: ['niveau', 'modifier'], de: ['Stufe', 'ändern'] }[lang] || ['level', 'change'];
+  const groups = () => [...aside.querySelectorAll('section')].filter((sec) => !sec.hidden && !sec.contains(status) && sec.querySelector(':scope > .seg'));
+  if (!groups().length) return;
+  const chip = document.createElement('button');
+  chip.type = 'button';
+  chip.className = 'set-chip';
+  let last = '';
+  const upd = () => {
+    const parts = groups().map((sec) => {
+      const on = sec.querySelector(':scope > .seg > .on');
+      if (!on) return '';
+      const t = on.textContent.trim();
+      return sec.querySelector(':scope > .seg.levels') ? `${L[0]} ${t}` : t;
+    }).filter(Boolean);
+    const html = parts.length ? parts.join(' · ') + ` · <u>${L[1]}</u>` : '';
+    if (html !== last) { last = html; chip.innerHTML = html; }
+    if (chip.hidden !== !parts.length) chip.hidden = !parts.length;
+  };
+  chip.onclick = () => { const g = groups()[0]; if (g) g.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+  status.insertAdjacentElement('afterend', chip);
+  upd();
+  new MutationObserver(upd).observe(aside, { subtree: true, attributes: true, attributeFilter: ['class', 'hidden'] });
+})();
+
+// phone: the feedback button steps aside while the page is scrolled down
+(function fabOnScroll() {
+  const fab = document.querySelector('.fab');
+  if (!fab || !matchMedia('(max-width: 860px)').matches) return;
+  let y0 = scrollY, t = 0;
+  addEventListener('scroll', () => {
+    const y = scrollY;
+    if (Math.abs(y - y0) < 8) return;
+    fab.classList.toggle('fab-away', y > y0 && y > 120);
+    y0 = y;
+    clearTimeout(t);
+    t = setTimeout(() => fab.classList.remove('fab-away'), 1500);
+  }, { passive: true });
+})();
+
+// contact address: kept out of the HTML (spam bots), shown to people by script
+document.querySelectorAll('a.eml[data-m]').forEach((a) => { try { const m = atob(a.dataset.m); a.href = 'mailto:' + m; a.textContent = m; } catch { /* keep the link to the feedback page */ } });

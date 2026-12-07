@@ -1108,3 +1108,24 @@ body[data-tool="cvc"] #board { width: min(calc(100vw - 32px), 640px, calc(100vh 
 
 /* backgammon board: reserve its size before the script draws it (no layout jump) */
 #nbBoard:empty { width: min(calc(100% + 20px), max(374.4px, calc((100vh - 230px) * 14.4 / 10.2))); aspect-ratio: 14.4 / 10.2; margin: 0 auto; }
+
+/* FEN: the whole position string is visible (wraps onto two lines) */
+.field:has(#fen) { flex-wrap: wrap; }
+#fen { flex: 1 1 100%; resize: none; min-height: 0; font: 13px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; word-break: break-all; overflow: hidden; }
+
+/* phone: game settings summary under the status line */
+.set-chip { display: none; }
+@media (max-width: 860px) {
+  .set-chip { display: inline-block; margin: 6px 0 0; padding: 7px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface-2); color: var(--muted); font: inherit; font-size: 14px; line-height: 1.3; cursor: pointer; text-align: left; }
+  .set-chip u { color: var(--ink); text-underline-offset: 2px; }
+  .set-chip[hidden] { display: none; }
+  /* bigger touch targets for small text links */
+  .glinks { gap: 0 14px; }
+  .glinks a { display: inline-block; padding: 7px 0; }
+  footer li { margin: 0; }
+  footer li a { display: inline-block; padding: 7px 0; }
+  .fbc-x { width: 40px; height: 40px; top: 4px; right: 4px; display: grid; place-items: center; }
+  .logo { padding: 6px 0; }
+  .fab { transition: transform .25s ease, opacity .25s ease; }
+  .fab.fab-away { transform: translateY(90px); opacity: 0; pointer-events: none; }
+}

@@ -1,6 +1,7 @@
 import * as K from './corners-engine.js';
 import { Board } from './board.js';
-import { $, $$, sound, prefs, keepGame } from './common.js';
+import { $, $$, sound, prefs, keepGame, dock } from './common.js';
+import { icon, judgeLine, mountPanel, badgesOn, MT } from './moveclass.js';
 
 const LANG = document.documentElement.lang || 'en';
 const S = {
@@ -81,6 +82,7 @@ function push(m) {
   view = null;
   if (m) sound('move');
   refresh();
+  judgePly(hist.length - 1);
 }
 
 function posMap(b) { const o = {}; b.forEach((p, i) => { if (p) o[K.sqName(i)] = p > 0 ? 'cw1' : 'cb1'; }); return o; }
@@ -93,7 +95,11 @@ function drawPos(i) {
   for (const i of R.home(1)) h[K.sqName(i)] = 'goalw';
   for (const i of R.home(-1)) h[K.sqName(i)] = 'goalb';
   if (g.move) for (const s of g.move.path) h[K.sqName(s)] = (h[K.sqName(s)] ? h[K.sqName(s)] + ' ' : '') + 'last';
+  const mc = g.move && g.mc && badgesOn() ? g.mc : '';
+  if (mc) { const t = K.sqName(g.move.to); h[t] += ' mc-' + mc; }
   boardUi.setHighlights(h);
+  boardUi.setBadge(mc ? { sq: K.sqName(g.move.to), html: icon(mc, 26) } : null);
+  showJudge(i);
   boardUi.setArrows(g.move && g.move.path.length > 2 ? [{ path: g.move.path.map(K.sqName), color: 'var(--arrow-2)', width: 9, opacity: 0.55 }] : []);
   renderMoves(i);
   const note = $('#viewNote'); if (note) note.hidden = view === null;
@@ -141,18 +147,107 @@ function refresh() {
 
 function renderMoves(on) {
   const box = $('#moves');
-  if (hist.length < 2) { box.innerHTML = `<p class="muted">${S.no_moves}</p>`; return; }
+  if (hist.length < 2) { box.innerHTML = `<p class="muted">${S.no_moves}</p>`; mcUpdate(); return; }
   let html = '';
   for (let i = 1; i < hist.length; i++) {
     if (i % 2 === 1) html += `<span class="mnum">${(i + 1) / 2}.</span>`;
     const m = hist[i].move;
-    html += `<button type="button" class="mv${i === on ? ' on' : ''}" data-ply="${i}">${m ? K.moveToString(m) : S.pass}</button>`;
+    const mc = hist[i].mc;
+    html += `<button type="button" class="mv${i === on ? ' on' : ''}${mc ? ' mc-mv mc-t-' + mc : ''}" data-ply="${i}">${mc ? icon(mc, 15) : ''}${m ? K.moveToString(m) : S.pass}</button>`;
   }
   box.innerHTML = html;
   $$('.mv', box).forEach((b) => { b.onclick = () => goTo(+b.dataset.ply); });
   const el = $('.mv.on', box);
   if (el && on === hist.length - 1) box.scrollTop = box.scrollHeight;
   else if (el) { const b = box.getBoundingClientRect(), r = el.getBoundingClientRect(); if (r.top < b.top) box.scrollTop -= b.top - r.top; else if (r.bottom > b.bottom) box.scrollTop += r.bottom - b.bottom; }
+  mcUpdate();
+}
+
+// ---------- move quality: Brilliant ... Blunder ----------
+// A second worker rates every move: all moves of the position are searched to the same depth and
+// the played move is compared with the best one (values are in "steps to the goal").
+let jWorker = null, jId = 0, jChain = Promise.resolve();
+const jWait = new Map();
+function scorePos(board, side) {
+  if (!jWorker) {
+    jWorker = new Worker(new URL('./corners-worker.js', import.meta.url), { type: 'module' });
+    jWorker.onmessage = (e) => { const cb = jWait.get(e.data.id); if (cb) { jWait.delete(e.data.id); cb(e.data.scores || []); } };
+  }
+  const job = jChain.then(() => new Promise((res) => {
+    const id = ++jId; jWait.set(id, res);
+    jWorker.postMessage({ type: 'judge', id, board, side, size: cfg.size, diag: cfg.diag, maxDepth: 3, timeMs: 900 });
+  }));
+  jChain = job.catch(() => null);
+  return job;
+}
+// The values are measured in "steps to the goal", so the rating uses the loss in steps directly
+// (a lost or won position does not make every move look equally good or bad).
+function rateMove(loss, o) {
+  if (o.done || o.forced) return 'best';
+  if (loss <= 0.3) {
+    if (o.isBest && o.long) return 'brilliant';
+    if (o.isBest && o.gap >= 3) return 'great';
+    return o.isBest || loss < 0.05 ? 'best' : 'excellent';
+  }
+  if (loss <= 0.9) return 'good';
+  if (loss <= 1.8) return 'inaccuracy';
+  if (loss <= 3.5) return 'mistake';
+  return 'blunder';
+}
+const stepAccuracy = (loss) => Math.max(0, Math.min(100, 103.1668 * Math.exp(-0.04354 * 6 * Math.min(loss, 60)) - 3.1669));
+function progress(m, side) { // how many squares the move brings the piece closer to the far vertex
+  const vx = side === 1 ? 7 : 56;
+  const d = (a) => { const dr = Math.abs(Math.floor(a / 8) - Math.floor(vx / 8)), dc = Math.abs((a % 8) - (vx % 8)); return cfg.diag ? Math.max(dr, dc) : dr + dc; };
+  return d(m.from) - d(m.to);
+}
+async function judgePly(i) {
+  const h = hist[i], prev = hist[i - 1];
+  if (!h || !prev || !h.move || h.mc || h.mcBusy) return;
+  h.mcBusy = true;
+  mcUpdate();
+  let sc = null;
+  try { sc = await scorePos(prev.board, prev.side); } catch { sc = null; }
+  h.mcBusy = false;
+  const m = h.move;
+  const mine = sc && sc.find((x) => x.from === m.from && x.to === m.to);
+  if (mine) {
+    const best = sc[0];
+    const isBest = mine === best || mine.v >= best.v;
+    const done = K.filled(K.applyMove(prev.board, m), prev.side, R);
+    const loss = Math.max(0, best.v - mine.v);
+    const long = m.path.length >= 4 && progress(m, prev.side) >= 5; // a long chain of jumps
+    const gap = sc.length > 1 ? best.v - sc[1].v : 0;
+    const cls = rateMove(loss, { done, forced: sc.length === 1, isBest, long, gap });
+    Object.assign(h, { mc: cls, acc: stepAccuracy(loss), best: K.moveToString(best) });
+  }
+  if (!hist.includes(h)) return;
+  if (hist.indexOf(h) === shownIdx()) drawPos(shownIdx()); else renderMoves(shownIdx());
+}
+function judgeAll() { for (let i = 1; i < hist.length; i++) judgePly(i); }
+function showJudge(i) {
+  const el = $('#stripJudge');
+  if (!el) return;
+  const h = hist[i];
+  let t = '';
+  if (h.mc) t = judgeLine(h.mc, K.moveToString(h.move), h.best || '');
+  else if (i === 0) t = hist.length < 2 ? `<span class="muted">${MT.none}</span>` : '';
+  else if (h.move) t = `<span class="muted">${MT.wait}</span>`;
+  el.hidden = !t;
+  el.innerHTML = t;
+}
+let mcPanel = null;
+const mcSides = () => (cfg.color === 1 ? [MT.you, MT.cpu] : [MT.cpu, MT.you]);
+function mcUpdate() {
+  if (!mcPanel) return;
+  mcPanel.setSides(mcSides());
+  const moves = [];
+  let waiting = false;
+  for (let i = 1; i < hist.length; i++) {
+    if (!hist[i].move) continue;
+    moves.push({ side: hist[i].mover === 1 ? 0 : 1, mc: hist[i].mc, acc: hist[i].acc });
+    if (hist[i].mcBusy) waiting = true;
+  }
+  mcPanel.update(moves, waiting);
 }
 
 function newGame() {
@@ -208,15 +303,31 @@ document.addEventListener('keydown', (e) => {
 $('#hintBtn').onclick = () => {
   const g = cur();
   if (thinking || over || g.side !== cfg.color) return;
-  const m = K.bestMove(g.board, g.side, R, { maxDepth: 3, timeMs: 700 });
-  if (view !== null) goTo(hist.length - 1);
-  if (m) boardUi.setArrows([{ path: m.path.map(K.sqName), color: 'var(--arrow-best)' }]);
+  const snap = g;
+  scorePos(g.board, g.side).then((sc) => {
+    if (cur() !== snap || !sc.length) return;
+    if (view !== null) goTo(hist.length - 1);
+    boardUi.setArrows([{ path: sc[0].path.map(K.sqName), color: 'var(--arrow-best)' }]);
+  });
 };
+
+// panel "move quality" and the docking of the game controls under the board on phones
+{
+  const aside = $('aside.panel'), col = $('.boardcol');
+  if (aside) {
+    const ms = $('#moves')?.closest('section');
+    mcPanel = mountPanel({ host: aside, before: ms && ms.parentNode === aside ? ms : null, sides: mcSides(), onToggle: () => drawPos(shownIdx()) });
+  }
+  const ctl = $('#playStatus')?.closest('section');
+  if (ctl && col && aside) dock(ctl, (wide) => { ctl.classList.toggle('play-ctl', !wide); return wide ? [aside, $('.mc-panel', aside) || $('#moves')?.closest('section') || null] : [col, $('.bar', col)]; });
+}
 
 if (savedOk) {
   R = K.makeRules(cfg.size, cfg.diag);
   cfg.color = saved.color === -1 ? -1 : 1;
   boardUi.setOrientation(cfg.color === 1 ? 'white' : 'black');
   hist = saved.hist;
+  hist.forEach((h) => { h.mcBusy = false; });
   refresh();
+  judgeAll();
 } else newGame();
