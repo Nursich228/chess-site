@@ -2,7 +2,8 @@
 const ENGINE_URL = new URL('../engine/stockfish-19-lite-single.js', import.meta.url).href;
 
 export class Engine {
-  constructor() {
+  // opts: {chess960: true} for Fischer random chess, {hash: MB}
+  constructor(opts = {}) {
     this.listeners = [];
     this.searching = false;
     this.pending = null;
@@ -11,7 +12,8 @@ export class Engine {
       this.worker.onmessage = (e) => this.onLine(String(e.data));
       this.readyResolve = resolve;
       this.send('uci');
-      this.send('setoption name Hash value 32');
+      this.send(`setoption name Hash value ${opts.hash || 32}`);
+      if (opts.chess960) this.send('setoption name UCI_Chess960 value true');
       this.send('isready');
     });
     this.lines = {};

@@ -1,7 +1,9 @@
 import * as CK from './checkers-engine.js';
 import { rules } from './draughts.js';
 import { Board } from './board.js';
-import { T, $, $$, sound, toast, copyText, prefs, onboard, keepGame, oppSwitch, pageOpp } from './common.js';
+import { CheckersJudge } from './checkers-judge.js';
+import { icon, judgeLine, mountPanel, badgesOn, MT } from './moveclass.js';
+import { T, $, $$, sound, toast, copyText, prefs, onboard, keepGame, oppSwitch, pageOpp, dock } from './common.js';
 
 const MODE = document.body.dataset.tool; // checkers | checkers-play | giveaway-play
 const PLAY = MODE.endsWith('-play');
@@ -84,13 +86,12 @@ function pushMove(m) {
   const { board, side } = cur();
   const nb = C.applyMove(board, m);
   hist = hist.slice(0, ply + 1);
-  const top = lastLines[0];
-  const judgePrev = (!PLAY && top && top.depth >= 4) ? { best: C.moveToString(top.move), score: top.score } : null;
-  hist.push({ board: nb, side: -side, move: m, text: C.moveToString(m), judgePrev });
+  hist.push({ board: nb, side: -side, move: m, text: C.moveToString(m), mover: side });
   ply++;
   view = null;
   sound(m.captured.length ? 'capture' : 'move');
   refresh();
+  judgePly(ply);
 }
 
 // ---------- rendering ----------
@@ -99,9 +100,12 @@ function refresh(viewOnly) {
   const near = [hist[shownIdx()], hist[shownIdx() + 1]].filter((x) => x && x.move).map((x) => x.move.path.map((q) => C.sqName(q)));
   boardUi.setPosition(editing ? posMap(editBoard) : posMap(board), { paths: near });
   const h = {};
+  const cur0 = hist[shownIdx()];
+  const mc = !editing && move && cur0.mc && badgesOn() ? cur0.mc : '';
   if (move && !editing) {
     move.path.forEach((s) => { h[C.sqName(s)] = 'last'; });
     move.captured.forEach((s) => { h[C.sqName(s)] = 'last'; });
+    if (mc) h[C.sqName(move.to)] = 'last mc-' + mc;
   }
   if (!editing) {
     const ms = C.generateMoves(board, side);
@@ -109,12 +113,13 @@ function refresh(viewOnly) {
   }
   boardUi.setHighlights(h);
   boardUi.setArrows([]);
+  boardUi.setBadge(mc ? { sq: C.sqName(move.to), html: icon(mc, 26) } : null);
   const pos = $('#pos');
   if (pos && document.activeElement !== pos) pos.value = C.toPosString(board, side);
   $$('input[name=turn]').forEach((r) => { r.checked = +r.value === side; });
   renderMoves();
   showOpening();
-  showJudge(hist[shownIdx()].judgeText);
+  showJudge(judgeHtml(shownIdx()));
   $('#viewNote') && ($('#viewNote').hidden = !(PLAY && view !== null));
   if (viewOnly) return;
   const over = C.generateMoves(board, side).length === 0;
@@ -151,15 +156,17 @@ async function showOpening() {
 function renderMoves() {
   const box = $('#moves');
   if (!box) return;
-  if (hist.length < 2) { box.innerHTML = `<p class="muted">${T.no_moves}</p>`; return; }
+  if (hist.length < 2) { box.innerHTML = `<p class="muted">${T.no_moves}</p>`; mcUpdate(); return; }
   let html = '', num = 1;
   for (let i = 1; i < hist.length; i++) {
     const lead = hist[i - 1].side === FIRST; // the side that moves first in this game opens each numbered pair
     if (lead || i === 1) html += `<span class="mnum">${num}.${!lead ? '..' : ''}</span>`;
-    html += `<button type="button" class="mv${i === shownIdx() ? ' on' : ''}${hist[i].cls ? ' ' + hist[i].cls : ''}" data-ply="${i}">${hist[i].text}</button>`;
+    const mc = hist[i].mc;
+    html += `<button type="button" class="mv${i === shownIdx() ? ' on' : ''}${mc ? ' mc-mv mc-t-' + mc : ''}" data-ply="${i}">${mc ? icon(mc, 15) : ''}${hist[i].text}</button>`;
     if (!lead) num++;
   }
   box.innerHTML = html;
+  mcUpdate();
   $$('.mv', box).forEach((b) => b.onclick = () => goTo(+b.dataset.ply));
   const on = $('.mv.on', box);
   if (on) { // scroll only the move list, never the whole page
@@ -218,7 +225,7 @@ function analyse() {
   think(board, side, { timeMs: (timeEl ? +timeEl.value : 2) * 1000, multiPv: multiEl ? +multiEl.value : 3 }, (res, partial) => {
     if (cur() !== snapshot || !res) return;
     paint(res, side);
-    if (!partial) { judgeLastMove(); showWhy(); }
+    if (!partial) showWhy();
   });
 }
 
@@ -252,26 +259,52 @@ function showJudge(text) {
   el.hidden = !text;
   el.innerHTML = text || '';
 }
-function judgeLastMove() {
-  const h = cur();
-  if (!h.judgePrev || h.judged || !lastLines[0]) return;
-  h.judged = true;
-  const clamp = (v) => Math.max(-2000, Math.min(2000, v));
-  const before = clamp(h.judgePrev.score);           // mover's view before the move
-  const after = clamp(-lastLines[0].score);          // mover's view after the move
-  const loss = Math.max(0, before - after);
-  let label, cls = '';
-  if (h.text === h.judgePrev.best) { label = T.jm_best; cls = 'best'; }
-  else if (loss >= 150) { label = T.jm_blunder; cls = 'blunder'; }
-  else if (loss >= 80) { label = T.jm_mistake; cls = 'mistake'; }
-  else if (loss >= 40) { label = T.jm_inacc; cls = 'inacc'; }
-  else label = T.jm_good;
-  let text = `<span class="jm ${cls || 'good'}">${T.jm_move.replace('{san}', h.text)} ${label}</span>`;
-  if (cls && cls !== 'best') text += ` ${T.jm_better.replace('{m}', '<b>' + h.judgePrev.best + '</b>')}`;
-  h.judgeText = text;
-  h.cls = cls;
-  showJudge(text);
+// ---------- move quality: Brilliant ... Blunder ----------
+const judge = new CheckersJudge({ C, variant: VARIANT, dv: DV, book: VARIANT === 'russian' ? () => loadOpenings().then(() => OPN.map) : null });
+let mcPanel = null;
+function mcSides() {
+  if (PLAY && play.opp === 'cpu') return play.color === 1 ? [MT.you, MT.cpu] : [MT.cpu, MT.you];
+  return [MT.white, MT.black];
+}
+function mcUpdate() {
+  if (!mcPanel) return;
+  mcPanel.setSides(mcSides());
+  let waiting = false;
+  const moves = [];
+  for (let i = 1; i < hist.length; i++) { moves.push({ side: hist[i].mover === -1 ? 1 : 0, mc: hist[i].mc, acc: hist[i].acc }); if (hist[i].mcBusy) waiting = true; }
+  mcPanel.update(moves, waiting);
+}
+function judgeHtml(i) {
+  const h = hist[i];
+  if (editing) return '';
+  if (h.mc) return judgeLine(h.mc, h.text, h.best || '');
+  if (i === 0) return hist.length < 2 ? `<span class="muted">${MT.none}</span>` : '';
+  return `<span class="muted">${MT.wait}</span>`;
+}
+async function judgePly(i) {
+  const h = hist[i], prev = hist[i - 1];
+  if (!h || !prev || !h.move || h.mc || h.mcBusy) return;
+  h.mcBusy = true;
+  mcUpdate();
+  let r = null;
+  try { r = await judge.judge({ board: prev.board, side: prev.side, move: h.move, ply: i }); } catch { r = null; }
+  h.mcBusy = false;
+  if (r) Object.assign(h, { mc: r.cls, acc: r.acc, best: r.best });
+  if (!hist.includes(h)) return;
   renderMoves();
+  if (hist.indexOf(h) === shownIdx()) refresh(true);
+}
+function judgeAll() { for (let i = 1; i < hist.length; i++) judgePly(i); }
+{
+  const aside = $('aside.panel');
+  if (aside) {
+    const ms = $('#moves')?.closest('section');
+    mcPanel = mountPanel({ host: aside, before: ms && ms.parentNode === aside ? ms : null, sides: mcSides(), onToggle: () => refresh(true) });
+  }
+  const strip = $('.strip'), col = $('.boardcol');
+  if (strip && aside && col && $('#stripBest')) dock(strip, (wide) => { document.body.classList.toggle('strip-docked', wide); return wide ? [aside, aside.firstElementChild] : [col, $('.bar', col)]; });
+  const ctl = $('#playStatus')?.closest('section');
+  if (ctl && col && aside) dock(ctl, (wide) => { ctl.classList.toggle('play-ctl', !wide); return wide ? [aside, $('.mc-panel', aside) || $('#moves')?.closest('section') || null] : [col, $('.bar', col)]; });
 }
 
 // ---------- coach ----------
@@ -526,7 +559,9 @@ if (PLAY) {
     if (saved.opp === 'human' || saved.opp === 'cpu') { play.opp = saved.opp; oppApply(play.opp); }
     boardUi.setOrientation(play.opp === 'human' ? (saved.orient === 'black' ? 'black' : 'white') : play.color === 1 ? 'white' : 'black');
     hist = saved.hist; ply = Math.min(saved.ply | 0, hist.length - 1);
+    hist.forEach((x) => { delete x.mcBusy; });
     refresh();
+    judgeAll();
   } else newGame();
 } else {
   const shared = new URLSearchParams(location.search).get('pos');
@@ -534,8 +569,10 @@ if (PLAY) {
   if (p) hist = [{ board: p.board, side: p.side }];
   else if (savedOk) {
     hist = saved.hist; ply = Math.min(saved.ply | 0, hist.length - 1);
+    hist.forEach((x) => { delete x.mcBusy; });
     if (saved.orient) boardUi.setOrientation(saved.orient === 'black' ? 'black' : 'white');
   }
   refresh();
+  judgeAll();
   setTimeout(onboard, 600);
 }

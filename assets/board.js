@@ -288,6 +288,27 @@ export class Board {
       }
     }
     this.drawArrows();
+    this.drawBadge();
+  }
+
+  // ---------- move-quality badge (Brilliant, Blunder ...) on the corner of a square ----------
+  // b: {sq, html} or null. Sizes are in % of the board, so nothing needs redrawing on resize.
+  setBadge(b) { this.badge = b || null; this.drawBadge(); }
+  drawBadge() {
+    if (!this.badgeLayer || !this.badgeLayer.isConnected) {
+      this.badgeLayer = document.createElement('div');
+      this.badgeLayer.className = 'board-badges';
+      this.el.appendChild(this.badgeLayer);
+    }
+    const b = this.badge;
+    if (!b || !b.sq || !b.html || !this.squares[b.sq]) { this.badgeLayer.innerHTML = ''; return; }
+    const flip = this.opts.orientation === 'black', N = this.N;
+    const file = FILES.indexOf(b.sq[0]), rank = parseInt(b.sq.slice(1), 10);
+    const c = flip ? N - 1 - file : file, r = flip ? rank - 1 : N - rank;
+    const k = 100 / N, size = k * (N > 8 ? 0.5 : 0.46);
+    let x = (c + 1) * k - size * 0.62, y = r * k - size * 0.38;
+    x = Math.max(0.3, Math.min(x, 100 - size - 0.3)); y = Math.max(0.3, Math.min(y, 100 - size - 0.3));
+    this.badgeLayer.innerHTML = `<span class="mc-badge" style="left:${x.toFixed(2)}%;top:${y.toFixed(2)}%;width:${size.toFixed(2)}%">${b.html}</span>`;
   }
 
   center(name) {

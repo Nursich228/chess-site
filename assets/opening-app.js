@@ -2,6 +2,7 @@
 import { Chess } from './chess.js';
 import { Board } from './board.js';
 import { $, $$ } from './common.js';
+import { icon, badgesOn } from './moveclass.js';
 
 const BASE = new URL('./', import.meta.url).href;
 const uci = JSON.parse($('#opData').textContent).uci;
@@ -19,8 +20,10 @@ function show() {
   g.board().forEach((r) => r.forEach((p) => { if (p) map[p.square] = p.color + p.type; }));
   board.setPosition(map);
   const h = {}; const m = lasts[ply];
-  if (m) { h[m.from] = 'last'; h[m.to] = 'last'; }
+  const bk = m && badgesOn();
+  if (m) { h[m.from] = 'last'; h[m.to] = 'last' + (bk ? ' mc-book' : ''); }
   board.setHighlights(h);
+  board.setBadge(bk ? { sq: m.to, html: icon('book', 26) } : null);
   $$('#opMoves .ply').forEach((b) => b.classList.toggle('on', +b.dataset.ply === ply));
   // explanation of the move that led to this position, right under the board
   const now = $('#opNow');

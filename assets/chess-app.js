@@ -1,15 +1,21 @@
-import { Chess } from './chess.js';
+import { Chess as ChessStd } from './chess.js';
 import { Board } from './board.js';
 import { Engine } from './engine.js';
-import { T, $, $$, sound, toast, copyText, prefs, onboard, keepGame, oppSwitch, pageOpp } from './common.js';
+import { Chess960, startFen960, random960, castleKingTarget } from './chess960.js';
+import { ChessJudge } from './chess-judge.js';
+import { icon, judgeLine, mountPanel, badgesOn, MT } from './moveclass.js';
+import { T, $, $$, sound, toast, copyText, prefs, onboard, keepGame, oppSwitch, pageOpp, dock } from './common.js';
 
 const MODE = document.body.dataset.tool; // analyze | best | play | import
+const V960 = document.body.dataset.variant === 'chess960'; // Fischer random chess (play page)
+const Chess = V960 ? Chess960 : ChessStd;
 const BASE = new URL('./', import.meta.url).href;
-const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+const STD_START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+let START = V960 ? new Chess960(startFen960(prefs.get('n960', 518))).fen() : STD_START;
 const FIG = { K: '♔', Q: '♕', R: '♖', B: '♗', N: '♘' };
 const VALUE = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
 
-const engine = new Engine();
+const engine = new Engine({ chess960: V960 });
 let hist = [{ fen: START }];
 let ply = 0;
 let analysisToken = 0;
@@ -36,7 +42,12 @@ const board = new Board($('#board'), {
     if (MODE === 'play') return view === null && !playState.thinking && !playState.over && (playState.opp === 'human' || g.turn() === playState.color);
     return true;
   },
-  targets: (sq) => cur().moves({ square: sq, verbose: true }).map((m) => m.to),
+  targets: (sq) => {
+    const ms = cur().moves({ square: sq, verbose: true });
+    const t = ms.map((m) => m.to);
+    if (V960) for (const m of ms) if (/[kq]/.test(m.flags)) { const d = castleKingTarget(m.from, m.to); if (d !== m.from && !t.includes(d)) t.push(d); }
+    return t;
+  },
   onMove: (from, to) => userMove(from, to),
 });
 
@@ -48,11 +59,13 @@ function posMap(g) {
 
 async function userMove(from, to) {
   const g = cur();
-  const legal = g.moves({ square: from, verbose: true }).filter((m) => m.to === to);
+  const all = g.moves({ square: from, verbose: true });
+  let legal = all.filter((m) => m.to === to);
+  if (!legal.length && V960) legal = all.filter((m) => /[kq]/.test(m.flags) && castleKingTarget(m.from, m.to) === to);
   if (!legal.length) return;
   let promotion;
   if (legal[0].promotion) promotion = await askPromotion(g.turn());
-  pushMove({ from, to, promotion });
+  pushMove({ from, to: legal[0].to, promotion });
 }
 
 function pushMove(mv) {
@@ -60,13 +73,14 @@ function pushMove(mv) {
   let m;
   try { m = g.move(mv); } catch { return false; }
   hist = hist.slice(0, ply + 1);
-  const top = lastLines[0];
-  const judgePrev = (MODE !== 'play' && top && top.pv[0] && top.depth >= 8) ? { best: top.pv[0], bestSan: top.san[0], sc: top.sc } : null;
-  hist.push({ fen: g.fen(), san: m.san, uci: m.from + m.to + (m.promotion || ''), from: m.from, to: m.to, judgePrev, mover: m.color });
+  const castle = /[kq]/.test(m.flags);
+  const to = V960 && castle ? castleKingTarget(m.from, m.to) : m.to;
+  hist.push({ fen: g.fen(), san: m.san, uci: m.from + m.to + (m.promotion || ''), from: m.from, to, cap: !!m.captured, mover: m.color });
   ply++;
   view = null;
   sound(g.isCheck() ? 'check' : m.captured ? 'capture' : 'move');
   refresh();
+  if (MODE !== 'import') judgePly(ply);
   return true;
 }
 
@@ -92,27 +106,40 @@ function refresh(viewOnly) {
   const si = shownIdx();
   const g = new Chess(hist[si].fen);
   board.setPosition(editing ? editPos : posMap(g));
-  const h = {};
-  const last = hist[si];
-  if (last.from && !editing) { h[last.from] = 'last'; h[last.to] = 'last'; }
-  if (g.isCheck() && !editing) {
-    const k = g.board().flat().find((p) => p && p.type === 'k' && p.color === g.turn());
-    if (k) h[k.square] = (h[k.square] ? h[k.square] + ' ' : '') + 'check';
-  }
-  board.setHighlights(h);
+  decorate(si, g);
   board.setArrows([]);
   const fenInput = $('#fen');
   if (fenInput && document.activeElement !== fenInput) fenInput.value = hist[si].fen;
   $$('input[name=turn]').forEach((r) => { r.checked = r.value === g.turn(); });
   renderMoves();
   if (!viewOnly) updateGameStatus(g);
-  showJudge(hist[si].judgeText);
   showOpening();
   const note = $('#viewNote'); if (note) note.hidden = !(MODE === 'play' && view !== null);
   if (viewOnly) return;
   if (MODE === 'play') { playTurn(); return; }
   if (MODE === 'best') { clearBestCard(); runAnalysis(); return; }
   runAnalysis();
+}
+
+// last-move squares, check, move-quality badge and the one-line verdict under the board
+function decorate(si, g) {
+  const h = {};
+  const last = hist[si];
+  const mc = !editing && last.mc && badgesOn() ? last.mc : '';
+  if (last.from && !editing) { h[last.from] = 'last'; h[last.to] = 'last' + (mc ? ' mc-' + mc : ''); }
+  if (g.isCheck() && !editing) {
+    const k = g.board().flat().find((p) => p && p.type === 'k' && p.color === g.turn());
+    if (k) h[k.square] = (h[k.square] ? h[k.square] + ' ' : '') + 'check';
+  }
+  board.setHighlights(h);
+  board.setBadge(mc ? { sq: last.to, html: icon(mc, 26) } : null);
+  let jt = '';
+  if (!editing) {
+    if (last.mc) jt = judgeLine(last.mc, fig(last.san), last.bestSan ? fig(last.bestSan) : '');
+    else if (si === 0 && hist.length < 2) jt = `<span class="muted">${MT.none}</span>`;
+    else if (si > 0) jt = `<span class="muted">${MT.wait}</span>`;
+  }
+  showJudge(jt);
 }
 
 function updateGameStatus(g) {
@@ -133,7 +160,7 @@ function updateGameStatus(g) {
 function renderMoves() {
   const box = $('#moves');
   if (!box) return;
-  if (hist.length < 2) { box.innerHTML = `<p class="muted">${T.no_moves}</p>`; return; }
+  if (hist.length < 2) { box.innerHTML = `<p class="muted">${T.no_moves}</p>`; mcUpdate(); return; }
   const startFen = hist[0].fen.split(' ');
   let num = parseInt(startFen[5], 10) || 1;
   let blackFirst = startFen[1] === 'b';
@@ -141,15 +168,16 @@ function renderMoves() {
   for (let i = 1; i < hist.length; i++) {
     const isWhite = blackFirst ? (i % 2 === 0) : (i % 2 === 1);
     if (isWhite || i === 1) html += `<span class="mnum">${num}.${!isWhite ? '..' : ''}</span>`;
-    const cls = hist[i].cls ? ' ' + hist[i].cls : '';
-    const mark = hist[i].mark ? `<sup>${hist[i].mark}</sup>` : '';
-    html += `<button type="button" class="mv${i === shownIdx() ? ' on' : ''}${cls}" data-ply="${i}">${fig(hist[i].san)}${mark}</button>`;
+    const mc = hist[i].mc;
+    const cls = mc ? ' mc-mv mc-t-' + mc : '';
+    html += `<button type="button" class="mv${i === shownIdx() ? ' on' : ''}${cls}" data-ply="${i}">${mc ? icon(mc, 15) : ''}${fig(hist[i].san)}</button>`;
     if (!isWhite) num++;
   }
   box.innerHTML = html;
   $$('.mv', box).forEach((b) => b.onclick = () => goTo(parseInt(b.dataset.ply, 10)));
   const on = $('.mv.on', box);
   if (on) scrollInBox(box, on);
+  mcUpdate();
 }
 
 // Scroll only the move list itself, never the page: scrollIntoView() moved the whole page on phones.
@@ -227,6 +255,8 @@ function runAnalysis() {
     setEvalBar(g.isCheckmate() ? { cp: null, mate: g.turn() === 'w' ? -0 : 0 } : { cp: 0, mate: null });
     if (g.isCheckmate()) setEvalBar({ cp: g.turn() === 'w' ? -10000 : 10000, mate: null });
     if (linesBox) linesBox.innerHTML = `<p class="muted">${$('#status')?.textContent || ''}</p>`;
+    const sb = $('#stripBest'); if (sb) sb.textContent = '—';
+    const why = $('#stripWhy'); if (why) why.hidden = true;
     return;
   }
   if (linesBox) linesBox.innerHTML = `<p class="muted">${T.thinking}</p>`;
@@ -255,7 +285,7 @@ function paintLines(fen, turn, lines, depth, done) {
   if (!lastLines.length) return;
   const sb = $('#stripBest');
   if (sb && lastLines[0].san[0]) sb.innerHTML = `${fig(lastLines[0].san[0])} <span class="score">${fmtScore(lastLines[0].sc)}</span>`;
-  if (done) { judgeLastMove(); showWhy(fen, lastLines[0]); }
+  if (done) showWhy(fen, lastLines[0]);
   setEvalBar(lastLines[0].sc);
   const dEl = $('#engineDepth');
   if (dEl) dEl.textContent = depth;
@@ -448,27 +478,48 @@ function showJudge(text) {
   el.hidden = !text;
   el.innerHTML = text || '';
 }
-function judgeLastMove() {
-  const h = hist[ply];
-  if (!h || !h.judgePrev || h.judged || !lastLines[0]) return;
-  h.judged = true;
-  const p = h.judgePrev;
-  const s = h.mover === 'w' ? 1 : -1;
-  const before = winPct(s * scoreToCp(p.sc)), after = winPct(s * scoreToCp(lastLines[0].sc));
-  const drop = Math.max(0, before - after);
-  let label, cls = '', mark = '';
-  if (h.uci === p.best) { label = T.jm_best; cls = 'best'; }
-  else if (drop >= 30) { label = T.jm_blunder; cls = 'blunder'; mark = '??'; }
-  else if (drop >= 20) { label = T.jm_mistake; cls = 'mistake'; mark = '?'; }
-  else if (drop >= 10) { label = T.jm_inacc; cls = 'inacc'; mark = '?!'; }
-  else label = T.jm_good;
-  h.cls = cls; h.mark = mark;
-  let text = `<span class="jm ${cls || 'good'}">${T.jm_move.replace('{san}', fig(h.san))} ${label}</span>`;
-  if (mark) text += ` ${T.jm_better.replace('{m}', '<b>' + fig(p.bestSan) + '</b>')}`;
-  h.judgeText = text;
-  showJudge(text);
-  renderMoves();
+// ---------- move quality: Brilliant, Great, Best ... Blunder ----------
+const judge = new ChessJudge({ Game: Chess, chess960: V960, book: V960 ? null : () => loadOpenings().then(() => openings) });
+let mcPanel = null;
+function mcSides() {
+  if (MODE === 'play' && playState.opp === 'cpu') return playState.color === 'w' ? [MT.you, MT.cpu] : [MT.cpu, MT.you];
+  return [MT.white, MT.black];
 }
+function mcSetup() {
+  const aside = $('aside.panel');
+  if (!aside) return;
+  let before = null;
+  if (MODE === 'import') before = $('#reviewArea')?.nextElementSibling || null;
+  else { const ms = $('#moves')?.closest('section'); if (ms && ms.parentNode === aside) before = ms; }
+  mcPanel = mountPanel({ host: aside, before, sides: mcSides(), onToggle: () => decorate(shownIdx(), new Chess(hist[shownIdx()].fen)) });
+  mcUpdate();
+}
+function mcUpdate() {
+  if (!mcPanel) return;
+  mcPanel.setSides(mcSides());
+  const moves = [];
+  let waiting = false;
+  for (let i = 1; i < hist.length; i++) {
+    moves.push({ side: hist[i].mover === 'b' ? 1 : 0, mc: hist[i].mc, acc: hist[i].acc });
+    if (hist[i].mcBusy) waiting = true;
+  }
+  mcPanel.update(moves, waiting);
+}
+async function judgePly(i) {
+  const h = hist[i], prev = hist[i - 1];
+  if (!h || !prev || !h.uci || h.mc || h.mcBusy) return;
+  h.mcBusy = true;
+  mcUpdate();
+  let r = null;
+  try { r = await judge.judge({ fenBefore: prev.fen, uci: h.uci, ply: i, kto: h.to, prev: i > 1 ? { to: prev.to, captured: prev.cap } : null }); } catch { r = null; }
+  h.mcBusy = false;
+  if (r) Object.assign(h, { mc: r.cls, acc: r.acc, ep: r.epAfter, bestSan: r.bestSan });
+  if (!hist.includes(h)) return;
+  renderMoves();
+  mcUpdate();
+  if (hist.indexOf(h) === shownIdx() && !editing) decorate(shownIdx(), new Chess(hist[shownIdx()].fen));
+}
+function judgeAll() { for (let i = 1; i < hist.length; i++) judgePly(i); }
 
 // ---------- opening names (Lichess chess-openings, CC0) ----------
 let openings = null, openingsLoading = null;
@@ -539,6 +590,7 @@ document.addEventListener('keydown', (e) => {
 function toPgn() {
   const g = new Chess(hist[0].fen);
   for (let i = 1; i < hist.length; i++) g.move(hist[i].san);
+  if (V960) { g.setHeader('Variant', 'Chess960'); g.setHeader('SetUp', '1'); g.setHeader('FEN', hist[0].fen); }
   return g.pgn();
 }
 
@@ -559,10 +611,11 @@ function loadPgn(text) {
   const head = g.getHeaders();
   const start = head.FEN || START;
   hist = [{ fen: start }];
-  for (const m of moves) hist.push({ fen: m.after, san: m.san, uci: m.from + m.to + (m.promotion || ''), from: m.from, to: m.to });
+  for (const m of moves) hist.push({ fen: m.after, san: m.san, uci: m.from + m.to + (m.promotion || ''), from: m.from, to: m.to, cap: !!m.captured, mover: m.color });
   ply = hist.length - 1;
   if (MODE === 'import') { ply = 0; showGameHeader(head); }
   refresh();
+  if (MODE !== 'import') judgeAll(); else mcUpdate();
   return true;
 }
 
@@ -816,10 +869,38 @@ function newGame() {
   playState.color = playState.opp === 'human' ? 'w' : c === 'r' ? (Math.random() < 0.5 ? 'w' : 'b') : c;
   playState.thinking = false;
   board.setOrientation(playState.color === 'w' ? 'white' : 'black');
+  if (V960) { START = pos960(prefs.get('n960fix', false) ? prefs.get('n960', 518) : random960()); show960(); }
   hist = [{ fen: START }]; ply = 0; view = null;
   refresh();
 }
+// ---------- Fischer random chess: which of the 960 start positions ----------
+let n960 = prefs.get('n960', 518);
+function pos960(n) {
+  n960 = ((n | 0) % 960 + 960) % 960;
+  prefs.set('n960', n960);
+  return new Chess960(startFen960(n960)).fen();
+}
+function show960() {
+  const el = $('#n960'); if (el) el.textContent = n960;
+  const r = $('#r960');
+  if (r) r.innerHTML = START.split('/')[7].split(' ')[0].replace(/[KQRBN]/g, (c) => `<img src="${BASE}pieces/w${c.toLowerCase()}.svg" alt="${c}">`);
+}
+if (V960) {
+  const set = $('#set960'), inp = $('#n960in'), rnd = $('#new960'), std = $('#std960');
+  if (rnd) rnd.onclick = () => { prefs.set('n960fix', false); newGame(); };
+  if (std) std.onclick = () => { prefs.set('n960fix', true); prefs.set('n960', 518); newGame(); };
+  const apply = () => {
+    const v = parseInt(inp.value, 10);
+    if (!(v >= 0 && v <= 959)) { toast(T.bad_960 || '0–959'); return; }
+    prefs.set('n960fix', true); prefs.set('n960', v); inp.value = ''; newGame();
+  };
+  if (set) set.onclick = apply;
+  if (inp) inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') apply(); });
+  const q = parseInt(new URLSearchParams(location.search).get('n'), 10);
+  if (q >= 0 && q <= 959) { prefs.set('n960fix', true); prefs.set('n960', q); }
+}
 function playUndo() {
+  if (V960 && ply === 0) return;
   view = null;
   analysisToken++;
   engine.stop();
@@ -865,7 +946,7 @@ function showGameHeader(h) {
   const names = ok(h.White) || ok(h.Black) ? `${ok(h.White) ? h.White : '?'} – ${ok(h.Black) ? h.Black : '?'}` : '';
   el.textContent = [names, ok(h.Result) && h.Result !== '*' ? h.Result : '', ok(h.Date) ? '(' + h.Date + ')' : ''].filter(Boolean).join('  ');
   el.hidden = !el.textContent;
-  for (let i = 1; i < hist.length; i++) { delete hist[i].cls; delete hist[i].mark; }
+  for (let i = 1; i < hist.length; i++) { delete hist[i].mc; delete hist[i].acc; delete hist[i].ep; }
   const rb = $('#reviewBtn'); if (rb) rb.hidden = false;
   $('#reviewOut') && ($('#reviewOut').innerHTML = '');
 }
@@ -914,61 +995,42 @@ async function fetchGames() {
   });
 }
 
-const winPct = (cp) => 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * cp)) - 1);
-const scoreToCp = (sc) => sc.mate !== null ? (sc.mate > 0 ? 10000 - sc.mate * 10 : -10000 - sc.mate * 10) : sc.cp;
-
 async function reviewGame() {
   if (hist.length < 2) return;
   reviewing = true;
   analysisToken++;
+  engine.stop();
   const btn = $('#reviewBtn');
   btn.disabled = true;
   const out = $('#reviewOut');
-  const evals = [];
-  for (let i = 0; i < hist.length; i++) {
-    out.innerHTML = `<p class="muted">${T.reviewing.replace('{n}', i + 1).replace('{t}', hist.length)}</p><div class="progress"><span style="width:${(i / hist.length) * 100}%"></span></div>`;
-    const g = new Chess(hist[i].fen);
-    if (g.isCheckmate()) { evals.push({ cp: g.turn() === 'w' ? -10000 : 10000, best: null }); continue; }
-    if (g.isGameOver()) { evals.push({ cp: 0, best: null }); continue; }
-    const res = await engine.analyse(hist[i].fen, { depth: 12, movetime: 600, multipv: 1 });
-    if (!res) { reviewing = false; btn.disabled = false; return; }
-    const sc = whiteScore(res.lines[0] || { cp: 0, mate: null }, g.turn());
-    evals.push({ cp: scoreToCp(sc), best: res.bestmove });
+  const game = hist;
+  for (let i = 1; i < game.length; i++) {
+    if (hist !== game) break;
+    out.innerHTML = `<p class="muted">${T.reviewing.replace('{n}', i).replace('{t}', game.length - 1)}</p><div class="progress"><span style="width:${(i / game.length) * 100}%"></span></div>`;
+    await judgePly(i);
   }
-  const loss = { w: [], b: [] };
-  const counts = { w: { inacc: 0, mistake: 0, blunder: 0 }, b: { inacc: 0, mistake: 0, blunder: 0 } };
-  for (let i = 1; i < hist.length; i++) {
-    const mover = new Chess(hist[i - 1].fen).turn();
-    const s = mover === 'w' ? 1 : -1;
-    const before = winPct(s * evals[i - 1].cp), after = winPct(s * evals[i].cp);
-    const drop = Math.max(0, before - after);
-    loss[mover].push(drop);
-    hist[i].eval = evals[i].cp;
-    delete hist[i].cls; delete hist[i].mark;
-    if (hist[i].uci === evals[i - 1].best) { hist[i].cls = 'best'; }
-    else if (drop >= 30) { hist[i].cls = 'blunder'; hist[i].mark = '??'; counts[mover].blunder++; }
-    else if (drop >= 20) { hist[i].cls = 'mistake'; hist[i].mark = '?'; counts[mover].mistake++; }
-    else if (drop >= 10) { hist[i].cls = 'inacc'; hist[i].mark = '?!'; counts[mover].inacc++; }
+  if (hist === game) {
+    const ws = [0.5]; // White's expected points after each move
+    for (let i = 1; i < hist.length; i++) { const h = hist[i]; ws.push(typeof h.ep === 'number' ? (h.mover === 'w' ? h.ep : 1 - h.ep) : ws[ws.length - 1]); }
+    out.innerHTML = graphSvg(ws);
+    $$('#reviewOut .gpt').forEach((p) => p.onclick = () => goTo(+p.dataset.i));
   }
-  const acc = (arr) => arr.length ? Math.max(0, Math.min(100, 103.1668 * Math.exp(-0.04354 * (arr.reduce((a, b) => a + b, 0) / arr.length)) - 3.1669)) : 100;
-  const row = (c) => `<tr><th>${c === 'w' ? T.side_white_cap : T.side_black_cap}</th><td><b>${acc(loss[c]).toFixed(1)}%</b></td><td>${counts[c].inacc}</td><td>${counts[c].mistake}</td><td>${counts[c].blunder}</td></tr>`;
-  out.innerHTML = `<table class="acc"><thead><tr><th></th><th>${T.accuracy}</th><th class="inacc">?! ${T.inaccuracies}</th><th class="mistake">? ${T.mistakes}</th><th class="blunder">?? ${T.blunders}</th></tr></thead><tbody>${row('w')}${row('b')}</tbody></table>${graphSvg(evals)}`;
-  $$('#reviewOut .gpt').forEach((p) => p.onclick = () => goTo(+p.dataset.i));
   reviewing = false;
   btn.disabled = false;
   renderMoves();
+  mcUpdate();
   runAnalysis();
 }
 
-function graphSvg(evals) {
+function graphSvg(ws) {
   const W = 600, H = 120;
-  const n = evals.length;
-  const pts = evals.map((e, i) => [n > 1 ? (i / (n - 1)) * W : 0, H - (winPct(e.cp) / 100) * H]);
+  const n = ws.length;
+  const pts = ws.map((e, i) => [n > 1 ? (i / (n - 1)) * W : 0, H - e * H]);
   const area = `M0,${H} ` + pts.map((p) => `L${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ') + ` L${W},${H} Z`;
   const dots = pts.map((p, i) => {
-    const c = hist[i]?.cls;
-    if (!['blunder', 'mistake'].includes(c)) return '';
-    return `<circle class="gdot ${c}" cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="4"/>`;
+    const c = hist[i]?.mc;
+    if (!['blunder', 'mistake', 'brilliant', 'great'].includes(c)) return '';
+    return `<circle class="gdot mcd-${c}" cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="4.5"/>`;
   }).join('');
   const hits = pts.map((p, i) => `<rect class="gpt" data-i="${i}" x="${(p[0] - W / n / 2).toFixed(1)}" y="0" width="${(W / n).toFixed(1)}" height="${H}"/>`).join('');
   return `<svg class="graph" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${T.graph_label}"><rect width="${W}" height="${H}" class="gbg"/><path d="${area}" class="garea"/><line x1="0" x2="${W}" y1="${H / 2}" y2="${H / 2}" class="gmid"/>${dots}${hits}</svg>`;
@@ -991,12 +1053,23 @@ if (playBest) playBest.onclick = () => {
 
 // ---------- start ----------
 const params = new URLSearchParams(location.search);
+mcSetup();
+// layout: on wide screens the best-move strip sits at the top of the side panel (always in view);
+// on phones the game controls sit right under the board.
+{
+  const strip = $('.strip'), aside = $('aside.panel'), col = $('.boardcol');
+  if (strip && aside && col && $('#stripBest')) dock(strip, (wide) => { document.body.classList.toggle('strip-docked', wide); return wide ? [aside, aside.firstElementChild] : [col, $('.bar', col)]; });
+  const ctl = $('#playStatus')?.closest('section');
+  if (ctl && col && aside) dock(ctl, (wide) => { ctl.classList.toggle('play-ctl', !wide); return wide ? [aside, $('.mc-panel', aside) || $('#moves')?.closest('section') || null] : [col, $('.bar', col)]; });
+}
 if (MODE === 'analyze' || MODE === 'best') setTimeout(onboard, 600);
 const saved = keepGame(() => (hist.length > 1 || hist[0].fen !== START)
-  ? { hist, ply, orient: board.opts.orientation, color: playState.color, opp: playState.opp, rot: baseRot } : null);
+  ? { hist, ply, orient: board.opts.orientation, color: playState.color, opp: playState.opp, rot: baseRot, n960 } : null);
 const okSaved = saved && Array.isArray(saved.hist) && saved.hist.length && saved.hist.every((h) => h && typeof h.fen === 'string');
 if (okSaved && !params.get('fen') && !params.get('pgn')) {
   hist = saved.hist; ply = Math.min(Math.max(0, saved.ply | 0), hist.length - 1);
+  hist.forEach((h) => { delete h.mcBusy; });
+  if (V960) { START = hist[0].fen; if (saved.n960 >= 0) n960 = saved.n960; show960(); }
   if ([90, 180, 270].includes(saved.rot)) { baseRot = saved.rot; board.setRotation(baseRot); }
   if (MODE === 'play') {
     playState.color = saved.color === 'b' ? 'b' : 'w';
@@ -1005,6 +1078,7 @@ if (okSaved && !params.get('fen') && !params.get('pgn')) {
     else board.setOrientation(playState.color === 'w' ? 'white' : 'black');
   } else if (saved.orient) board.setOrientation(saved.orient === 'black' ? 'black' : 'white');
   refresh();
+  if (MODE !== 'import') judgeAll();
 }
 else if (MODE === 'play') newGame();
 else if (params.get('fen')) { if (!loadFen(params.get('fen'))) refresh(); }

@@ -68,24 +68,33 @@ export async function copyText(text) {
 }
 
 // ---- header menus ----
+function closeMenus() {
+  $$('.menu.open').forEach((m) => m.classList.remove('open'));
+  $$('[data-menu]').forEach((b) => b.setAttribute('aria-expanded', 'false'));
+}
 function initMenus() {
   const navBtn = $('#navToggle');
   if (navBtn) navBtn.addEventListener('click', () => {
     const open = document.body.classList.toggle('nav-open');
     navBtn.setAttribute('aria-expanded', open);
+    // phone menu: unfold the section of the current page
+    if (open) setTimeout(() => {
+      const g = $('.nav .navgrp.on') || $('.nav .navgrp');
+      if (g && !$('.nav .menu.open')) { $('#' + g.dataset.menu)?.classList.add('open'); g.setAttribute('aria-expanded', 'true'); }
+    }, 0);
   });
   $$('[data-menu]').forEach((btn) => {
     const menu = $('#' + btn.dataset.menu);
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
       const open = !menu.classList.contains('open');
-      $$('.menu.open').forEach((m) => m.classList.remove('open'));
+      closeMenus();
       menu.classList.toggle('open', open);
       btn.setAttribute('aria-expanded', open);
     });
   });
   document.addEventListener('click', (e) => {
-    if (!e.target.closest('.menu') || e.target.closest('.menu [data-act]')) $$('.menu.open').forEach((m) => m.classList.remove('open'));
+    if (!e.target.closest('.menu') || e.target.closest('.menu [data-act]')) closeMenus();
   });
   // settings menu
   const themeSel = $('#setTheme'), boardSel = $('#setBoard'), soundChk = $('#setSound');
@@ -219,6 +228,21 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 
 initMenus();
 initFeedback();
+if (/\/feedback(\.html)?$/.test(location.pathname)) document.body.classList.add('page-feedback');
+
+// ---- move an element between two places by screen width (one copy of the markup, listeners kept) ----
+// place(wide) returns [parent, beforeNode] for the current layout.
+export function dock(el, place, query = '(min-width: 861px)') {
+  if (!el) return;
+  const mq = matchMedia(query);
+  const apply = () => {
+    const [parent, before] = place(mq.matches);
+    if (!parent || (el.parentNode === parent && (before === el || el.nextSibling === (before || null)))) return;
+    parent.insertBefore(el, before === el ? el.nextSibling : before || null);
+  };
+  apply();
+  mq.addEventListener ? mq.addEventListener('change', apply) : mq.addListener(apply);
+}
 
 // ---- "Help us get better" card: shared like/dislike counters (Abacus) + idea button ----
 function initVoteCard() {
@@ -243,3 +267,6 @@ function initVoteCard() {
   render();
 }
 initVoteCard();
+
+// feedback button: keep its name as a tooltip when only the icon is shown
+document.querySelectorAll('.fab').forEach((b) => { const t = b.textContent.trim(); if (t) { if (!b.title) b.title = t; b.setAttribute('aria-label', t); } });

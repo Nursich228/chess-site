@@ -2,6 +2,7 @@
 import * as C from './checkers-engine.js';
 import { Board } from './board.js';
 import { $, $$ } from './common.js';
+import { icon, badgesOn } from './moveclass.js';
 
 const BASE = new URL('./', import.meta.url).href;
 const dataEl = $('#opData');
@@ -28,8 +29,10 @@ function show() {
   const near = [played[ply], played[ply + 1]].filter(Boolean).map((x) => x.path.map((q) => C.sqName(q)));
   board.setPosition(map, { paths: near });
   const h = {}; const m = played[ply];
-  if (m) { m.path.forEach((s) => { h[C.sqName(s)] = 'last'; }); m.captured.forEach((s) => { h[C.sqName(s)] = 'last'; }); }
+  const bk = m && badgesOn();
+  if (m) { m.path.forEach((s) => { h[C.sqName(s)] = 'last'; }); m.captured.forEach((s) => { h[C.sqName(s)] = 'last'; }); if (bk) h[C.sqName(m.to)] = 'last mc-book'; }
   board.setHighlights(h);
+  board.setBadge(bk ? { sq: C.sqName(m.to), html: icon('book', 26) } : null);
   $$('#opMoves .ply').forEach((b) => b.classList.toggle('on', +b.dataset.ply === ply));
   // explanation of the move that led to this position, right under the board
   const now = $('#opNow');

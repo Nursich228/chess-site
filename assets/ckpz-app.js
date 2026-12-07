@@ -5,6 +5,7 @@ import { rules } from './draughts.js';
 import { Board } from './board.js';
 import { $, $$, sound, prefs, keepGame } from './common.js';
 import { showCount } from './counter.js';
+import { icon, badgesOn } from './moveclass.js';
 
 const BASE = new URL('./', import.meta.url).href;
 const box = $('.tool[data-pool]');
@@ -31,12 +32,14 @@ const board = new Board($('#board'), {
   onMove: (f, t) => tryMove(f, t),
 });
 
-function show(m) {
+function show(m, mc) {
   const map = {}; b.forEach((p, i) => { if (p) map[C.sqName(i)] = code(p); });
   board.setPosition(map, { paths: m ? [m.path.map((q) => C.sqName(q))] : [] });
   const h = {};
-  if (m) { m.path.forEach((s) => { h[C.sqName(s)] = 'last'; }); }
+  mc = m && mc && badgesOn() ? mc : '';
+  if (m) { m.path.forEach((s) => { h[C.sqName(s)] = 'last'; }); if (mc) h[C.sqName(m.to)] = 'last mc-' + mc; }
   else if (side === 1) { const caps = C.generateMoves(b, 1).filter((x) => x.captured.length); caps.forEach((x) => { h[C.sqName(x.from)] = 'hint'; }); }
+  board.setBadge(mc ? { sq: C.sqName(m.to), html: icon(mc, 26) } : null);
   board.setHighlights(h);
   $('#pzAnalyze').href = P + CALC + '?pos=' + encodeURIComponent(C.toPosString(b, side));
 }
@@ -60,10 +63,17 @@ function load(i) {
   else showCount('pz', i + 1, list.length, DB.p.length);
 }
 
-function play(m) {
+function play(m, mc) {
   b = C.applyMove(b, m); side = -side;
   sound(m.captured.length ? 'capture' : 'move');
-  show(m);
+  show(m, mc);
+}
+// a move that gives the opponent more to capture than it took is a sacrifice: brilliant when it is the solution
+function mcFor(m, ok) {
+  if (!ok) return 'mistake';
+  const after = C.applyMove(b, m), reply = C.generateMoves(after, -1);
+  const most = reply.length && reply[0].captured.length ? Math.max(...reply.map((x) => x.captured.length)) : 0;
+  return most > m.captured.length ? 'brilliant' : step === 0 ? 'great' : 'best';
 }
 function tryMove(from, to) {
   if (busy || done || side !== 1) return;
@@ -73,11 +83,11 @@ function tryMove(from, to) {
   const m = legal.find((x) => C.moveToString(x) === want) || legal[0];
   if (C.moveToString(m) !== want && !(legal.length > 1 && want.startsWith(from) && want.endsWith(to))) {
     const save = b, sv = side;
-    play(m); sound('end'); status(U.wrong, 'bad'); busy = true;
+    play(m, 'mistake'); sound('end'); status(U.wrong, 'bad'); busy = true;
     setTimeout(() => { b = save; side = sv; show(null); busy = false; status(U.your_move); }, 700);
     return;
   }
-  play(m); step++;
+  play(m, mcFor(m, true)); step++;
   if (step >= moves.length) return solved();
   status(U.right, 'good'); busy = true;
   setTimeout(() => { replyBlack(); }, 600);
@@ -167,6 +177,7 @@ function setPool(name) {
   pos = 0;
 }
 function nextPuzzle() {
+  setTimeout(() => { const r = $('#board').getBoundingClientRect(); if (r.top < 60 || r.top > innerHeight * 0.5) window.scrollTo({ top: Math.max(0, scrollY + r.top - 70), behavior: 'smooth' }); }, 50);
   if (pos === -1) { curPool = 'all'; setPool('all'); $('#pzLabel').textContent = U.random; }
   else pos = (pos + 1) % order.length;
   load(order[pos]);

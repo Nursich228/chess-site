@@ -3,6 +3,7 @@
 import { Board } from './board.js';
 import { $, $$, sound, prefs, keepGame } from './common.js';
 import { showCount } from './counter.js';
+import { icon, badgesOn, MT } from './moveclass.js';
 
 const BASE = new URL('./', import.meta.url).href;
 const box = $('.tool[data-game]');
@@ -69,11 +70,15 @@ const board = new Board($('#board'), {
 });
 const isUserTurn = () => (G.turn() === 'w' ? 1 : -1) === user;
 const status = (t, cls = '') => { const el = $('#trStatus'); el.textContent = t; el.className = 'pz-status ' + cls; };
-function show(last) {
+// mc: move-quality badge on the user's move: book move = theory, a move off the line = inaccuracy
+function show(last, mc) {
   board.setPosition(G.map());
   const h = {};
+  mc = last && mc && badgesOn() ? mc : '';
   if (last) last.path.forEach((s) => { h[s] = 'last'; });
+  if (mc) h[last.to] = 'last mc-' + mc;
   board.setHighlights(h);
+  board.setBadge(mc ? { sq: last.to, html: icon(mc, 26) } : null);
   $('#trAnalyze').href = G.analyze();
 }
 function stats() {
@@ -101,7 +106,7 @@ function start(l, side) {
 function next() {
   if (ply >= line.moves.length) return finish();
   if (isUserTurn()) { wrongHere = 0; status(user === 1 ? U.your_w : U.your_b); progress(); return; }
-  busy = true; status('…');
+  busy = true; status(MT.oppMoving);
   setTimeout(() => {
     const m = G.byStr(line.moves[ply]);
     if (!m) { busy = false; return finish(); }
@@ -118,13 +123,13 @@ function tryMove(from, to) {
   const ok = G.str(m) === want || (GAME === 'chess' && m.from + m.to === want.slice(0, 4));
   const r = G.play(m);
   if (!ok) {
-    show(r); sound('end'); mistakes++; wrongHere++;
+    show(r, 'inaccuracy'); sound('end'); mistakes++; wrongHere++;
     status(wrongHere >= 2 ? U.wrong_hint : U.wrong, 'bad'); busy = true; progress();
     setTimeout(() => { G.undo(); show(null); busy = false; if (wrongHere >= 2) hint(); }, 650);
     return;
   }
   sound(r.cap ? 'capture' : r.check ? 'check' : 'move');
-  show(r); ply++;
+  show(r, 'book'); ply++;
   status(U.right, 'good');
   progress();
   setTimeout(next, 250);

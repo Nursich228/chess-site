@@ -4,6 +4,8 @@ import { Board } from './board.js';
 import { T, $, sound, prefs, keepGame } from './common.js';
 import { explainPuzzle, explainHtml } from './pz-explain.js';
 import { showCount } from './counter.js';
+import { isSacrifice } from './chess-judge.js';
+import { icon, badgesOn, MT } from './moveclass.js';
 const PZ_TOTAL = 11737;   // unique puzzles in all assets/pz files
 
 const BASE = new URL('./', import.meta.url).href;
@@ -26,10 +28,12 @@ const board = new Board($('#board'), {
 });
 
 function posMap() { const m = {}; g.board().forEach((r) => r.forEach((p) => { if (p) m[p.square] = p.color + p.type; })); return m; }
-function show(last) {
+function show(last, mc) {
   board.setPosition(posMap());
   const h = {};
-  if (last) { h[last.from] = 'last'; h[last.to] = 'last'; }
+  mc = mc && badgesOn() ? mc : '';
+  if (last) { h[last.from] = 'last'; h[last.to] = 'last' + (mc ? ' mc-' + mc : ''); }
+  board.setBadge(last && mc ? { sq: last.to, html: icon(mc, 26) } : null);
   if (g.inCheck()) { const k = g.board().flat().find((p) => p && p.type === 'k' && p.color === g.turn()); if (k) h[k.square] = (h[k.square] ? h[k.square] + ' ' : '') + 'check'; }
   board.setHighlights(h);
   $('#pzAnalyze').href = ANALYZE + '?fen=' + encodeURIComponent(g.fen());
@@ -56,7 +60,7 @@ function load(idx) {
   const th = (themes || '').split(' ').filter(Boolean).map((k) => T['th_' + k + '_name']).filter(Boolean);
   $('#pzInfo').textContent = `${T.pz_rating}: ${rating}` + (th.length ? ' · ' + th.join(', ') : '');
   showCount('pz', idx + 1, DB.p.length, PZ_TOTAL);
-  status('…');
+  status(MT.oppMoving);
   setTimeout(() => { playUci(moves[0]); step = 1; busy = false; yourMove(); }, 650);
   stats();
 }
@@ -67,17 +71,20 @@ function tryMove(from, to) {
   const legal = g.moves({ square: from, verbose: true }).filter((m) => m.to === to);
   if (!legal.length) return;
   const promo = legal[0].promotion ? (exp.slice(0, 4) === from + to && exp[4] ? exp[4] : 'q') : undefined;
+  const fenBefore = g.fen();
   const m = g.move({ from, to, promotion: promo });
   const uci = from + to + (promo || '');
   const ok = uci === exp || (step === moves.length - 1 && g.isCheckmate());
   if (!ok) {
-    show(m); sound('end'); status(T.pz_wrong, 'bad');
+    show(m, 'mistake'); sound('end'); status(T.pz_wrong, 'bad');
     busy = true;
     setTimeout(() => { g.undo(); show(null); busy = false; }, 600);
     return;
   }
   sound(m.captured ? 'capture' : g.inCheck() ? 'check' : 'move');
-  show(m); step++;
+  // the solution is the only good move: a sacrifice is brilliant, the key move great, the rest best
+  const mc = isSacrifice(Chess, fenBefore, m, g.fen()) ? 'brilliant' : step === 1 ? 'great' : 'best';
+  show(m, mc); step++;
   if (step >= moves.length) return solved();
   const why = EX && EX.steps[step - 2] && EX.steps[step - 2].what.slice(1, 2).join(' ');
   status(T.pz_correct + (why ? ' — ' + why : ''), 'good'); busy = true;
@@ -139,7 +146,12 @@ function solution() {
 
 function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
 
+function boardInView() {
+  const r = $('#board').getBoundingClientRect();
+  if (r.top < 60 || r.top > innerHeight * 0.5) window.scrollTo({ top: Math.max(0, scrollY + r.top - 70), behavior: 'smooth' });
+}
 async function nextPuzzle() {
+  setTimeout(boardInView, 50);
   if (mode.startsWith('level:')) {
     const name = mode.slice(6);
     DB = await file('lvl-' + name);

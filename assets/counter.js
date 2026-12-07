@@ -2,11 +2,11 @@
 const LANG = (document.documentElement.lang || 'en').slice(0, 2);
 const PR = new Intl.PluralRules(LANG);
 const W = {
-  en: { pz: { one: 'puzzle', other: 'puzzles' }, op: { one: 'opening', other: 'openings' }, no: '#', pzN: 'Puzzle', opN: 'Opening', of: 'of', total: '{n} {w} in total' },
-  ru: { pz: { one: 'задача', few: 'задачи', many: 'задач', other: 'задачи' }, op: { one: 'дебют', few: 'дебюта', many: 'дебютов', other: 'дебюта' }, no: '№ ', pzN: 'Задача', opN: 'Дебют', of: 'из', total: 'в базе {n} {w}' },
-  es: { pz: { one: 'problema', other: 'problemas' }, op: { one: 'apertura', other: 'aperturas' }, no: 'n.º ', pzN: 'Problema', opN: 'Apertura', of: 'de', total: '{n} {w} en total' },
-  fr: { pz: { one: 'problème', other: 'problèmes' }, op: { one: 'ouverture', other: 'ouvertures' }, no: 'n° ', pzN: 'Problème', opN: 'Ouverture', of: 'sur', total: '{n} {w} au total' },
-  de: { pz: { one: 'Aufgabe', other: 'Aufgaben' }, op: { one: 'Eröffnung', other: 'Eröffnungen' }, no: 'Nr. ', pzN: 'Aufgabe', opN: 'Eröffnung', of: 'von', total: '{n} {w} gesamt' },
+  en: { pz: { one: 'puzzle', other: 'puzzles' }, op: { one: 'opening', other: 'openings' }, no: '#', pzN: 'Puzzle', opN: 'Opening', of: 'of', set: 'of {n} in this set', total: '{n} {w} in total' },
+  ru: { pz: { one: 'задача', few: 'задачи', many: 'задач', other: 'задачи' }, op: { one: 'дебют', few: 'дебюта', many: 'дебютов', other: 'дебюта' }, no: '№ ', pzN: 'Задача', opN: 'Дебют', of: 'из', set: 'из {n} в подборке', total: 'всего в базе {n} {w}' },
+  es: { pz: { one: 'problema', other: 'problemas' }, op: { one: 'apertura', other: 'aperturas' }, no: 'n.º ', pzN: 'Problema', opN: 'Apertura', of: 'de', set: 'de {n} en esta serie', total: '{n} {w} en total' },
+  fr: { pz: { one: 'problème', other: 'problèmes' }, op: { one: 'ouverture', other: 'ouvertures' }, no: 'n° ', pzN: 'Problème', opN: 'Ouverture', of: 'sur', set: 'sur {n} dans cette série', total: '{n} {w} au total' },
+  de: { pz: { one: 'Aufgabe', other: 'Aufgaben' }, op: { one: 'Eröffnung', other: 'Eröffnungen' }, no: 'Nr. ', pzN: 'Aufgabe', opN: 'Eröffnung', of: 'von', set: 'von {n} in dieser Reihe', total: '{n} {w} gesamt' },
   pt: { pz: { one: 'problema', other: 'problemas' }, op: { one: 'abertura', other: 'aberturas' }, no: 'n.º ', pzN: 'Problema', opN: 'Abertura', of: 'de', total: '{n} {w} no total' },
   it: { pz: { one: 'problema', other: 'problemi' }, op: { one: 'apertura', other: 'aperture' }, no: 'n. ', pzN: 'Problema', opN: 'Apertura', of: 'di', total: '{n} {w} in totale' },
   pl: { pz: { one: 'zadanie', few: 'zadania', many: 'zadań', other: 'zadania' }, op: { one: 'debiut', few: 'debiuty', many: 'debiutów', other: 'debiutu' }, no: 'nr ', pzN: 'Zadanie', opN: 'Debiut', of: 'z', total: 'w bazie {n} {w}' },
@@ -32,7 +32,8 @@ function el() {
 // kind: 'pz' | 'op'; num: number of the current item within its set; of: size of that set; total: size of the whole base
 export function showCount(kind, num, of, total = of) {
   const r = el(); if (!r) return;
-  const parts = [`<span class="cnt-badge main">${kind === 'pz' ? W.pzN : W.opN} ${W.no}${fmt(num)} ${W.of} ${fmt(of)}</span>`];
+  const setTxt = kind === 'pz' && W.set && of !== total ? W.set.replace('{n}', fmt(of)) : `${W.of} ${fmt(of)}`;
+  const parts = [`<span class="cnt-badge main">${kind === 'pz' ? W.pzN : W.opN} ${W.no}${fmt(num)} ${setTxt}</span>`];
   parts.push(`<span class="cnt-badge">${W.total.replace('{n}', fmt(total)).replace('{w}', word(kind, total))}</span>`);
   r.innerHTML = parts.join('');
 }
