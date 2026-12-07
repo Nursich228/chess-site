@@ -1,5 +1,7 @@
 // Shared UI: theme, board style, sound, language menu, feedback form, toasts.
 export const T = window.T || {};
+// Second Yandex Metrika counter (114879777, account nursnekr), runs alongside 114186873 from the page <head>.
+try { if (window.ym) window.ym(114879777, 'init', { clickmap: true, trackLinks: true, accurateTrackBounce: true, webvisor: true }); } catch (e) {}
 export const $ = (s, r = document) => r.querySelector(s);
 export const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
 
