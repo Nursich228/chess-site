@@ -4,6 +4,10 @@ import { Board } from './board.js';
 import { CheckersJudge } from './checkers-judge.js';
 import { icon, judgeLine, mountPanel, badgesOn, MT } from './moveclass.js';
 import { T, $, $$, sound, toast, copyText, prefs, onboard, keepGame, oppSwitch, pageOpp, dock } from './common.js';
+import { AnalysisPool } from './ck-pool.js';
+import { readGames, replay, writeGame, lidraughtsId, fetchLidraughts, gameVariant } from './ck-pdn.js';
+import { CT, fill } from './ck-text.js';
+import { label as mcLabel } from './moveclass.js';
 
 const MODE = document.body.dataset.tool; // checkers | checkers-play | giveaway-play
 const PLAY = MODE.endsWith('-play');
@@ -36,7 +40,10 @@ function think(board, side, opts, cb) {
   jobCb = cb;
   worker.postMessage({ id: jobId, variant: VARIANT, board, side, timeMs: opts.timeMs || 1500, maxDepth: opts.maxDepth || 30, multiPv: opts.multiPv || 3 });
 }
-function stopThinking() { if (busy) { worker.terminate(); newWorker(); busy = false; } jobId++; jobCb = null; }
+function stopThinking() { if (busy) { worker.terminate(); newWorker(); busy = false; } jobId++; jobCb = null; if (pool) pool.stop(); }
+// analysis pages search to a chosen depth on several threads
+const pool = PLAY ? null : new AnalysisPool(C, VARIANT);
+const DEF_DEPTH = N === 10 ? 10 : 12;
 
 // ---------- state ----------
 let hist = [{ board: C.startBoard(), side: FIRST }];
@@ -73,16 +80,20 @@ const boardUi = new Board($('#board'), {
     const p = board[C.sqIndex(sq)];
     if (!p || Math.sign(p) !== side) return false;
     if (PLAY) return view === null && !play.thinking && !play.over && (play.opp === 'human' || side === play.color);
+    if (rv) return rv.phase === 'ask';
     return true;
   },
   targets: (sq) => [...new Set(legalFrom(sq).map((m) => C.sqName(m.to)))],
   onMove: (from, to) => {
     const ms = legalFrom(from).filter((m) => C.sqName(m.to) === to);
-    if (ms.length) pushMove(ms.sort((a, b) => b.captured.length - a.captured.length)[0]);
+    if (!ms.length) return;
+    const m = ms.sort((a, b) => b.captured.length - a.captured.length)[0];
+    if (rv) reviewTry(m); else pushMove(m);
   },
 });
 
 function pushMove(m) {
+  if (rv) return;
   const { board, side } = cur();
   const nb = C.applyMove(board, m);
   hist = hist.slice(0, ply + 1);
@@ -121,6 +132,8 @@ function refresh(viewOnly) {
   showOpening();
   showJudge(judgeHtml(shownIdx()));
   $('#viewNote') && ($('#viewNote').hidden = !(PLAY && view !== null));
+  if (rv) drawReview();
+  if (anBtn) anBtn.hidden = hist.length < 2;
   if (viewOnly) return;
   const over = C.generateMoves(board, side).length === 0;
   const st = $('#status');
@@ -177,6 +190,7 @@ function renderMoves() {
 }
 
 function goTo(i) {
+  if (rv) return; // the review decides which position is shown
   if (PLAY) { // look through the game without changing it; the last position is the live game
     i = Math.max(0, Math.min(ply, i));
     view = i >= ply ? null : i;
@@ -207,35 +221,48 @@ function setEvalBar(sw) {
   bar.classList.toggle('black-better', pct < 50);
 }
 
-const timeEl = $('#thinkTime');
-const multiEl = $('#multiPv');
+const depthEl = $('#ckDepth'), threadsEl = $('#ckThreads');
 const arrowsEl = $('#arrowsToggle');
-if (timeEl) { timeEl.value = prefs.get('ckTime', 2); $('#thinkVal').textContent = timeEl.value; timeEl.oninput = () => { $('#thinkVal').textContent = timeEl.value; }; timeEl.onchange = () => { prefs.set('ckTime', +timeEl.value); analyse(); }; }
-if (multiEl) { multiEl.value = prefs.get('multipv', 3); multiEl.onchange = () => { prefs.set('multipv', +multiEl.value); analyse(); }; }
+if (depthEl) {
+  depthEl.value = prefs.get(PK + 'Depth', DEF_DEPTH);
+  const show = () => { $('#ckDepthVal').textContent = depthEl.value; };
+  show();
+  depthEl.oninput = show;
+  depthEl.onchange = () => { prefs.set(PK + 'Depth', +depthEl.value); analyse(); };
+}
+if (threadsEl && pool) {
+  threadsEl.innerHTML = Array.from({ length: pool.max }, (_, i) => `<option value="${i + 1}">${i + 1}</option>`).join('');
+  pool.setThreads(prefs.get('ckThreads', pool.auto));
+  threadsEl.value = String(pool.size);
+  threadsEl.onchange = () => { pool.setThreads(+threadsEl.value); prefs.set('ckThreads', pool.size); analyse(); };
+}
 if (arrowsEl) { arrowsEl.checked = prefs.get('arrows', true); arrowsEl.onchange = () => { prefs.set('arrows', arrowsEl.checked); drawArrows(); }; }
 
 function analyse() {
   if (editing) return;
+  if (rv) { stopThinking(); return; }
   const { board, side } = cur();
   const box = $('#lines');
   if (!C.generateMoves(board, side).length) { stopThinking(); setEvalBar(side === 1 ? -WIN : WIN); if (box) box.innerHTML = `<p class="muted">${$('#status').textContent}</p>`; lastLines = []; return; }
   if (box) box.innerHTML = `<p class="muted">${T.thinking}</p>`;
   const why = $('#stripWhy'); if (why) why.hidden = true;
   const snapshot = cur();
-  think(board, side, { timeMs: (timeEl ? +timeEl.value : 2) * 1000, multiPv: multiEl ? +multiEl.value : 3 }, (res, partial) => {
+  const done = (res, partial) => {
     if (cur() !== snapshot || !res) return;
-    paint(res, side);
+    paint(res, side, partial);
     if (!partial) showWhy();
-  });
+  };
+  if (pool) { stopThinking(); pool.start(board, side, { maxDepth: depthEl ? +depthEl.value : DEF_DEPTH }, done); }
+  else think(board, side, { timeMs: 2000, multiPv: 1 }, done);
 }
 
-function paint(res, side) {
-  lastLines = res.lines.map((l) => ({ ...l, depth: res.depth, sw: whiteScore(l.score, side) }));
+function paint(res, side, partial) {
+  lastLines = res.lines.slice(0, 1).map((l) => ({ ...l, depth: res.depth, sw: whiteScore(l.score, side) }));
   if (!lastLines.length) return;
   const sb = $('#stripBest');
   if (sb) sb.innerHTML = `${C.moveToString(lastLines[0].move)} <span class="score">${fmt(lastLines[0].sw)}</span>`;
   setEvalBar(lastLines[0].sw);
-  const d = $('#engineDepth'); if (d) d.textContent = res.depth;
+  const d = $('#engineDepth'); if (d) d.textContent = partial && res.target ? `${res.depth}/${res.target}` : res.depth;
   const best = $('#bestMove'); if (best) best.innerHTML = `<b>${C.moveToString(lastLines[0].move)}</b> <span class="score">${fmt(lastLines[0].sw)}</span>`;
   const box = $('#lines');
   if (box) {
@@ -281,20 +308,28 @@ function judgeHtml(i) {
   if (i === 0) return hist.length < 2 ? `<span class="muted">${MT.none}</span>` : '';
   return `<span class="muted">${MT.wait}</span>`;
 }
-async function judgePly(i) {
+const judging = new WeakMap(); // hist entry -> promise of its rating
+function judgePly(i) {
   const h = hist[i], prev = hist[i - 1];
-  if (!h || !prev || !h.move || h.mc || h.mcBusy) return;
+  if (!h || !prev || !h.move || h.mc) return Promise.resolve();
+  if (judging.has(h)) return judging.get(h);
   h.mcBusy = true;
   mcUpdate();
-  let r = null;
-  try { r = await judge.judge({ board: prev.board, side: prev.side, move: h.move, ply: i }); } catch { r = null; }
-  h.mcBusy = false;
-  if (r) Object.assign(h, { mc: r.cls, acc: r.acc, best: r.best });
-  if (!hist.includes(h)) return;
-  renderMoves();
-  if (hist.indexOf(h) === shownIdx()) refresh(true);
+  const job = (async () => {
+    let r = null;
+    try { r = await judge.judge({ board: prev.board, side: prev.side, move: h.move, ply: i }); } catch { r = null; }
+    h.mcBusy = false;
+    judging.delete(h);
+    if (r) Object.assign(h, { mc: r.cls, acc: r.acc, best: r.best }); else h.mcFail = true;
+    if (!hist.includes(h)) return;
+    renderMoves();
+    if (rv && rv.phase === 'wait') renderReview();
+    if (hist.indexOf(h) === shownIdx()) refresh(true);
+  })();
+  judging.set(h, job);
+  return job;
 }
-function judgeAll() { for (let i = 1; i < hist.length; i++) judgePly(i); }
+function judgeAll() { const jobs = []; for (let i = 1; i < hist.length; i++) jobs.push(judgePly(i)); return Promise.all(jobs); }
 {
   const aside = $('aside.panel');
   if (aside) {
@@ -389,6 +424,8 @@ document.addEventListener('keydown', (e) => {
 });
 
 function setPosition(board, side) {
+  if (rv) stopReview(true);
+  tags = {}; showPlayers();
   hist = [{ board, side }]; ply = 0;
   if (editing) stopEditor(false);
   refresh();
@@ -410,6 +447,7 @@ if (playBest) playBest.onclick = () => { if (lastLines[0]) pushMove(lastLines[0]
 // ---------- editor ----------
 function startEditor(clear) {
   if (PLAY) return;
+  if (rv) stopReview(true);
   stopThinking();
   editing = true;
   editBoard = clear ? new Array(N * N).fill(0) : cur().board.slice();
@@ -449,6 +487,247 @@ $('#edDone') && ($('#edDone').onclick = () => {
 $('#edCancel') && ($('#edCancel').onclick = () => stopEditor(false));
 $('#edStart') && ($('#edStart').onclick = () => { editBoard = C.startBoard(); boardUi.setPosition(posMap(editBoard)); });
 $('#edClear') && ($('#edClear').onclick = () => { editBoard = new Array(N * N).fill(0); boardUi.setPosition(posMap(editBoard)); });
+
+// ---------- game: players, PDN import and export ----------
+let tags = {}; // players and result of a loaded game
+let rv = null; // mistake review state
+const LANG = (location.pathname.match(/^\/(ru|es|fr|de)\//) || [])[1];
+const PAGE = { russian: '/checkers', english: '/english-checkers-calculator', intl: '/international-draughts-calculator' };
+const pageUrl = (v) => (LANG ? '/' + LANG : '') + PAGE[v] + (location.pathname.endsWith('.html') ? '.html' : '');
+function showPlayers() {
+  const el = $('.ck-players');
+  if (!el) return;
+  const w = tags.White && tags.White !== '?' ? tags.White : '', b = tags.Black && tags.Black !== '?' ? tags.Black : '';
+  el.hidden = !(w || b);
+  const res = tags.Result && tags.Result !== '*' ? `, ${tags.Result}` : '';
+  el.textContent = `${w || '?'} — ${b || '?'}${res}${tags.Event && tags.Event !== '?' ? ' · ' + tags.Event : ''}`;
+}
+function gameMsg(html) { const el = $('#ckPdnMsg'); if (el) el.innerHTML = html || ''; }
+function moveNo(i) { // "12. c3-d4" / "12... f6-g5" for the move that led to hist[i]
+  const off = hist[0].side === FIRST ? 0 : 1;
+  return Math.floor((i - 1 + off) / 2) + 1 + (hist[i - 1].side === FIRST ? '. ' : '... ') + hist[i].text;
+}
+function loadGame(game, vHint) {
+  const v = vHint || gameVariant(game.tags) || VARIANT;
+  if (v !== VARIANT) {
+    if (PAGE[v]) gameMsg(fill(CT.wrongVariant, { v: CT['v_' + v], page: `<a href="${pageUrl(v)}">${CT['p_' + v]}</a>` }));
+    else gameMsg(CT.otherVariant);
+    return;
+  }
+  const r = replay(C, game);
+  if (!r || (!r.moves.length && !game.tags.FEN)) { gameMsg(CT.empty); return; }
+  if (rv) stopReview(true);
+  if (editing) stopEditor(false);
+  judge.clear();
+  hist = [{ board: r.start.board, side: r.start.side }];
+  for (const m of r.moves) {
+    const prev = hist[hist.length - 1];
+    hist.push({ board: C.applyMove(prev.board, m), side: -prev.side, move: m, text: C.moveToString(m), mover: prev.side });
+  }
+  ply = 0;
+  const t = game.tags;
+  tags = {};
+  for (const k of ['White', 'Black', 'Result', 'Event', 'Date', 'Site']) if (t[k]) tags[k] = t[k];
+  showPlayers();
+  const esc = (x) => String(x).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  gameMsg(r.bad ? esc(fill(CT.partial, { n: r.moves.length, total: r.total, tok: r.bad })) : fill(CT.loaded, { n: r.moves.length }));
+  refresh();
+  judgeAll();
+}
+async function importText(text) {
+  text = String(text || '').trim();
+  if (!text) { gameMsg(CT.empty); return; }
+  const id = lidraughtsId(text);
+  let games, vHint = null;
+  if (id) {
+    gameMsg(CT.ldLoading);
+    try { const r = await fetchLidraughts(id); games = [r.game]; vHint = r.variant; } catch (e) {
+      const code = e && e.code ? e.code : 'net';
+      gameMsg(CT['ld' + code[0].toUpperCase() + code.slice(1)] || CT.ldNet);
+      return;
+    }
+  } else games = readGames(text);
+  if (!games.length) { gameMsg(CT.empty); return; }
+  if (games.length === 1) { loadGame(games[0], vHint); return; }
+  const esc = (x) => String(x || '?').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  gameMsg(`<label for="ckPick">${fill(CT.choose, { n: games.length })}</label><div class="field"><select id="ckPick">${games.map((g, i) => `<option value="${i}">${i + 1}. ${esc(g.tags.White)} — ${esc(g.tags.Black)}${g.tags.Result ? ' ' + esc(g.tags.Result) : ''}${g.tags.Date ? ' · ' + esc(g.tags.Date) : ''}</option>`).join('')}</select><button class="btn ghost" type="button" id="ckPickGo">${CT.load}</button></div>`);
+  $('#ckPickGo').onclick = () => loadGame(games[+$('#ckPick').value], vHint);
+}
+async function readFile(f) {
+  const buf = await f.arrayBuffer();
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch { /* not UTF-8 */ }
+  try { return new TextDecoder('windows-1251').decode(buf); } catch { return new TextDecoder().decode(buf); }
+}
+function buildGameBox() {
+  const aside = $('aside.panel');
+  if (PLAY || !aside || $('.ck-game')) return;
+  const sec = document.createElement('section');
+  sec.className = 'ck-game';
+  sec.innerHTML = `<h2>${CT.game}</h2><p class="ck-players" hidden></p>
+<div class="row"><button class="btn" type="button" id="ckReview">${CT.review}</button></div>
+<textarea id="ckPdn" rows="3" spellcheck="false" autocomplete="off" aria-label="PDN" placeholder="${CT.pdnPh}"></textarea>
+<div class="row"><button class="btn ghost" type="button" id="ckPdnLoad">${CT.load}</button><label class="btn ghost ck-file">${CT.file}<input type="file" accept=".pdn,.txt,text/plain" hidden></label><button class="btn ghost" type="button" id="ckPdnCopy">${CT.copy}</button></div>
+<div id="ckPdnMsg" aria-live="polite"></div><p class="muted ck-note">${CT.pdnNote}</p>`;
+  const ms = $('#moves')?.closest('section');
+  aside.insertBefore(sec, ms && ms.parentNode === aside ? ms.nextSibling : null);
+  $('#ckReview').onclick = () => startReview();
+  $('#ckPdnLoad').onclick = () => importText($('#ckPdn').value);
+  $('#ckPdn').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) importText($('#ckPdn').value); });
+  $('#ckPdn').addEventListener('paste', () => setTimeout(() => { const v = $('#ckPdn').value.trim(); if (lidraughtsId(v)) importText(v); }, 0));
+  const fileIn = $('.ck-file input', sec);
+  fileIn.onchange = async () => {
+    const f = fileIn.files && fileIn.files[0];
+    if (!f) return;
+    const text = await readFile(f);
+    $('#ckPdn').value = text.length > 20000 ? text.slice(0, 20000) + '\n…' : text;
+    importText(text);
+    fileIn.value = '';
+  };
+  $('#ckPdnCopy').onclick = () => copyText(writeGame(C, VARIANT, hist[0], hist.slice(1).map((h) => h.move), tags));
+}
+// play pages: open the finished (or current) game on the analysis page
+const anBtn = (() => {
+  const ng = $('#newGame');
+  if (!PLAY || !ng || !PAGE[VARIANT]) return null;
+  const b = document.createElement('button');
+  b.type = 'button'; b.className = 'btn ghost'; b.id = 'ckAnalyse'; b.textContent = CT.analyseGame; b.hidden = true;
+  ng.after(b);
+  b.onclick = () => {
+    const t = play.opp === 'cpu' ? (play.color === 1 ? { White: MT.you, Black: MT.cpu } : { White: MT.cpu, Black: MT.you }) : {};
+    const state = { hist: hist.map((h) => { const x = { ...h }; delete x.mcBusy; return x; }), ply: hist.length - 1, orient: boardUi.opts.orientation, tags: t };
+    try { sessionStorage.setItem('cpt-game:' + PAGE[VARIANT] + 'checkers', JSON.stringify(state)); } catch { /* storage full or off */ }
+    location.href = pageUrl(VARIANT);
+  };
+  return b;
+})();
+
+// ---------- learn from mistakes ----------
+const BAD = ['mistake', 'blunder'];
+function reviewBox() {
+  let box = $('#ckReviewBox');
+  if (!box) {
+    box = document.createElement('div');
+    box.id = 'ckReviewBox'; box.className = 'ck-review-box'; box.setAttribute('aria-live', 'polite');
+    const wrap = $('.board-wrap');
+    if (wrap) wrap.after(box); else document.body.append(box);
+    box.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-rv]');
+      if (!b || !rv) return;
+      const a = b.dataset.rv;
+      if (a === 'exit') stopReview();
+      else if (a === 'next' || a === 'skip') reviewNext();
+      else if (a === 'show') reviewShow();
+      else if (a === 'other') startReview(-rv.side);
+    });
+  }
+  return box;
+}
+async function startReview(side) {
+  if (hist.length < 2) { gameMsg(CT.noMoves); return; }
+  if (editing) stopEditor(false);
+  if (side !== 1 && side !== -1) side = boardUi.opts.orientation === 'black' ? -1 : 1;
+  const orient = side === 1 ? 'white' : 'black';
+  if (boardUi.opts.orientation !== orient) boardUi.setOrientation(orient);
+  stopThinking();
+  const token = {};
+  rv = { side, list: null, i: 0, phase: 'wait', tries: 0, first: 0, msg: '', token };
+  document.body.classList.add('ck-review');
+  renderReview();
+  reviewBox().scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  await judgeAll();
+  if (!rv || rv.token !== token) return;
+  rv.list = [];
+  for (let i = 1; i < hist.length; i++) if (hist[i].mover === side && BAD.includes(hist[i].mc)) rv.list.push(i);
+  if (!rv.list.length) { rv.phase = 'none'; refresh(true); renderReview(); return; }
+  gotoMistake(0);
+}
+function gotoMistake(k) {
+  Object.assign(rv, { i: k, phase: 'ask', tries: 0, try: null, msg: '', bestMove: null });
+  ply = rv.list[k] - 1;
+  refresh();
+  renderReview();
+}
+function stopReview(silent) {
+  rv = null;
+  document.body.classList.remove('ck-review');
+  const box = $('#ckReviewBox');
+  if (box) box.remove();
+  if (!silent) refresh();
+}
+function reviewNext() {
+  if (rv.i + 1 < rv.list.length) { gotoMistake(rv.i + 1); return; }
+  rv.phase = 'end'; rv.try = null;
+  refresh(true);
+  renderReview();
+}
+function reviewShow() {
+  const p = rv.list[rv.i], prev = hist[p - 1];
+  rv.bestMove = C.generateMoves(prev.board, prev.side).find((x) => C.moveToString(x) === hist[p].best) || null;
+  rv.phase = 'shown'; rv.try = null;
+  rv.msg = fill(CT.solution, { m: hist[p].best || '?' });
+  refresh(true);
+  renderReview();
+}
+async function reviewTry(m) {
+  if (!rv || rv.phase !== 'ask') return;
+  const k = rv.i, p = rv.list[k], prev = hist[p - 1];
+  rv.try = { move: m, after: C.applyMove(prev.board, m), cls: null };
+  rv.phase = 'judging';
+  sound(m.captured.length ? 'capture' : 'move');
+  drawReview();
+  let r = null;
+  try { r = await judge.judge({ board: prev.board, side: prev.side, move: m, ply: p }); } catch { r = null; }
+  if (!rv || rv.i !== k || rv.phase !== 'judging') return;
+  const txt = C.moveToString(m), cls = r ? r.cls : 'mistake';
+  rv.try.cls = cls;
+  if (txt !== hist[p].text && !BAD.includes(cls) && cls !== 'inaccuracy') {
+    rv.phase = 'ok';
+    if (!rv.tries) rv.first++;
+    rv.msg = fill(CT.right, { m: txt, cls: mcLabel(cls) });
+  } else {
+    rv.tries++;
+    rv.msg = fill(CT.wrong, { m: txt, cls: mcLabel(cls) });
+    setTimeout(() => { if (rv && rv.i === k && rv.phase === 'judging') { rv.phase = 'ask'; rv.try = null; refresh(true); renderReview(); } }, 900);
+  }
+  drawReview();
+  renderReview();
+}
+function drawReview() {
+  if (!rv || !rv.list || rv.i >= rv.list.length || rv.phase === 'end') return;
+  const p = rv.list[rv.i];
+  if (rv.phase === 'ask') boardUi.setArrows([{ path: hist[p].move.path.map(C.sqName), color: '#d64545', width: 13, opacity: 0.85 }]);
+  else if (rv.phase === 'shown' && rv.bestMove) boardUi.setArrows([{ path: rv.bestMove.path.map(C.sqName), color: 'var(--arrow-best)', width: 17, opacity: 0.9 }]);
+  if (rv.try && (rv.phase === 'judging' || rv.phase === 'ok')) {
+    const path = rv.try.move.path.map(C.sqName);
+    boardUi.setPosition(posMap(rv.try.after), { paths: [path] });
+    const h = {};
+    path.forEach((q) => { h[q] = 'last'; });
+    boardUi.setHighlights(h);
+    boardUi.setArrows([]);
+    boardUi.setBadge(rv.try.cls ? { sq: C.sqName(rv.try.move.to), html: icon(rv.try.cls, 26) } : null);
+  }
+}
+function renderReview() {
+  if (!rv) return;
+  const box = reviewBox();
+  const sideName = rv.side === 1 ? CT.sideW : CT.sideB, other = rv.side === 1 ? CT.sideB : CT.sideW;
+  const btn = (a, text, main) => `<button type="button" class="btn${main ? '' : ' ghost'}" data-rv="${a}">${text}</button>`;
+  let html = `<div class="rv-head"><b>${fill(CT.mistakesOf, { side: sideName })}</b>`;
+  if (rv.list && rv.list.length && rv.phase !== 'end') html += `<span class="muted">${fill(CT.counter, { i: rv.i + 1, n: rv.list.length })}</span>`;
+  html += '</div>';
+  if (rv.phase === 'wait') {
+    const done = hist.filter((h, i) => i && (h.mc || h.mcFail)).length;
+    html += `<p>${fill(CT.rating, { done, total: hist.length - 1 })}</p><div class="row">${btn('exit', CT.exit)}</div>`;
+  } else if (rv.phase === 'none' || rv.phase === 'end') {
+    html += `<p>${rv.phase === 'none' ? fill(CT.noMistakes, { side: sideName }) : fill(CT.done, { n: rv.list.length, k: rv.first })}</p><div class="row">${btn('other', fill(CT.reviewOther, { side: other }), true)}${btn('exit', CT.exit)}</div>`;
+  } else {
+    const p = rv.list[rv.i];
+    html += `<p class="rv-task">${icon(hist[p].mc, 18)} ${fill(CT.task, { m: moveNo(p), cls: mcLabel(hist[p].mc) })}</p>`;
+    if (rv.msg) html += `<p class="rv-msg${rv.phase === 'ok' ? ' ok' : rv.phase === 'shown' ? '' : ' bad'}">${rv.msg}</p>`;
+    html += rv.phase === 'ok' || rv.phase === 'shown' ? `<div class="row">${btn('next', CT.next, true)}${btn('exit', CT.exit)}</div>` : `<div class="row">${btn('show', CT.show)}${btn('skip', CT.skip)}${btn('exit', CT.exit)}</div>`;
+  }
+  box.innerHTML = html;
+}
 
 // ---------- play vs computer ----------
 const LEVELS = [
@@ -522,7 +801,7 @@ function playUndo() {
   refresh();
 }
 // keep the game when the language is switched or the page is reloaded
-const saved = keepGame(() => (hist.length > 1 ? { hist, ply, color: play.color, orient: boardUi.opts.orientation, opp: play.opp, rot: baseRot } : null));
+const saved = keepGame(() => (hist.length > 1 ? { hist, ply, color: play.color, orient: boardUi.opts.orientation, opp: play.opp, rot: baseRot, tags } : null));
 if (saved && [90, 180, 270].includes(saved.rot)) { baseRot = saved.rot; boardUi.setRotation(baseRot); }
 const savedOk = saved && Array.isArray(saved.hist) && saved.hist.length > 1 && saved.hist.every((h) => h && Array.isArray(h.board) && h.board.length === hist[0].board.length && (h.side === 1 || h.side === -1));
 if (PLAY) {
@@ -569,9 +848,12 @@ if (PLAY) {
   if (p) hist = [{ board: p.board, side: p.side }];
   else if (savedOk) {
     hist = saved.hist; ply = Math.min(saved.ply | 0, hist.length - 1);
-    hist.forEach((x) => { delete x.mcBusy; });
+    hist.forEach((x) => { delete x.mcBusy; delete x.mcFail; });
     if (saved.orient) boardUi.setOrientation(saved.orient === 'black' ? 'black' : 'white');
+    if (saved.tags && typeof saved.tags === 'object') tags = saved.tags;
   }
+  buildGameBox();
+  showPlayers();
   refresh();
   judgeAll();
   setTimeout(onboard, 600);

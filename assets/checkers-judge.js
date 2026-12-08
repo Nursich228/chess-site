@@ -5,42 +5,59 @@ import { classify, moveAccuracy } from './moveclass.js';
 
 export class CheckersJudge {
   // C: rules module (checkers-engine.js or draughts.js rules), variant: 'russian' | 'giveaway' | 'english' | 'intl' | 'brazilian'
-  // book: async () => Map(posString -> id) or null
-  constructor({ C, variant, dv, timeMs = 650, maxDepth = 12, book = null }) {
-    Object.assign(this, { C, variant, dv, timeMs, maxDepth, bookLoader: book });
+  // book: async () => Map(posString -> id) or null. Positions are searched to a fixed depth (the same marks on every
+  // device) on up to three threads, so a loaded game is rated quickly.
+  constructor({ C, variant, dv, depth = 0, timeMs = 2500, book = null }) {
+    Object.assign(this, { C, variant, dv, timeMs, bookLoader: book });
+    this.depth = depth || ((C.N || 8) === 10 ? 8 : 10);
     this.cache = new Map();
-    this.chain = Promise.resolve();
-    this.w = null; this.id = 0; this.waiters = new Map();
+    this.queue = [];
+    this.ws = [];
+    const hc = (typeof navigator !== 'undefined' && navigator.hardwareConcurrency) || 2;
+    this.size = Math.max(1, Math.min(3, hc - 1));
+    this.id = 0;
     this.WIN = C.SCORE_WIN;
   }
-  worker() {
-    if (!this.w) {
-      this.w = new Worker(new URL(this.dv ? './draughts-worker.js' : './checkers-worker.js', import.meta.url), { type: 'module' });
-      this.w.onmessage = (e) => {
-        const { id, partial, result } = e.data;
-        if (partial) return;
-        const cb = this.waiters.get(id);
-        if (cb) { this.waiters.delete(id); cb(result); }
+  worker(k) {
+    let w = this.ws[k];
+    if (!w) {
+      w = new Worker(new URL('./ck-pool-worker.js', import.meta.url), { type: 'module' });
+      w.job = null;
+      w.onmessage = (e) => {
+        const job = w.job;
+        w.job = null;
+        if (job && e.data.id === job.id) job.resolve(e.data.result);
+        this.pump();
       };
+      this.ws[k] = w;
     }
-    return this.w;
+    return w;
+  }
+  pump() {
+    for (let k = 0; k < this.size && this.queue.length; k++) {
+      const w = this.worker(k);
+      if (w.job) continue;
+      const job = this.queue.shift();
+      w.job = job;
+      w.postMessage({ type: 'score', id: job.id, variant: this.variant, board: job.board, side: job.side, depth: this.depth, timeMs: this.timeMs });
+    }
   }
   ep(sc) {
     if (Math.abs(sc) > this.WIN - 1000) return sc > 0 ? 1 : 0;
     return 1 / (1 + Math.exp(-0.006 * sc));
   }
+  // forget the positions that are still waiting (a new game was loaded)
+  clear() {
+    for (const job of this.queue) { this.cache.delete(job.key); job.resolve(null); }
+    this.queue = [];
+  }
   analyse(board, side) {
     const key = this.C.toPosString(board, side);
     if (this.cache.has(key)) return this.cache.get(key);
-    const n = this.C.generateMoves(board, side).length;
-    const job = this.chain.then(() => new Promise((resolve) => {
-      const id = ++this.id;
-      this.waiters.set(id, resolve);
-      this.worker().postMessage({ id, variant: this.variant, board, side, timeMs: this.timeMs, maxDepth: this.maxDepth, multiPv: Math.max(2, n) });
-    }));
-    this.chain = job.catch(() => null);
-    this.cache.set(key, job);
-    return job;
+    const p = new Promise((resolve) => { this.queue.push({ id: ++this.id, key, board, side, resolve }); });
+    this.cache.set(key, p);
+    this.pump();
+    return p;
   }
   async book() {
     if (!this.bookLoader) return null;

@@ -182,17 +182,23 @@ export function rules(variant) {
   // ---------- evaluation & search ----------
   const MAN = 100, KING = R.king, WIN = 100000;
   const mid = (N - 1) / 2;
+  const flyingDraws = R.flying; // flying kings: a lone king draws against one or two pieces (see lonely())
   function evaluate(b) {
-    let s = 0;
+    let s = 0, wn = 0, bn = 0, wk = 0, bk = 0, wr = 0, br = 0;
     for (let i = 0; i < NN; i++) {
       const p = b[i];
       if (!p) continue;
       const r = Math.floor(i / N), c = i % N;
+      if (p > 0) { wn++; if (p === 2) wk++; if (r + c === LAST) wr++; } else { bn++; if (p === -2) bk++; if (r + c === LAST) br++; }
       const center = Math.abs(c - mid) <= 1.5 && Math.abs(r - mid) <= 1.5 ? 6 : 0;
       if (p === 1) s += MAN + (LAST - r) * (N === 10 ? 4 : 5) + center + (r === LAST ? 8 : 0);
       else if (p === -1) s -= MAN + r * (N === 10 ? 4 : 5) + center + (r === 0 ? 8 : 0);
       else if (p === 2) s += KING + (r - c === 0 || r + c === LAST ? 12 : 0);
       else s -= KING + (r - c === 0 || r + c === LAST ? 12 : 0);
+    }
+    if (flyingDraws) {
+      if (wn === 1 && wk === 1 && (bn <= 2 || (bn === 3 && wr === 1 && br === 0))) return s >> 3;
+      if (bn === 1 && bk === 1 && (wn <= 2 || (wn === 3 && br === 1 && wr === 0))) return s >> 3;
     }
     return s;
   }

@@ -193,17 +193,26 @@ function evaluateGiveaway(b) {
 export function evaluate(b) {
   if (VARIANT === 'giveaway') return evaluateGiveaway(b);
   // from white's point of view
-  let s = 0, wm = 0, bm = 0, wk = 0, bk = 0;
+  let s = 0, wm = 0, bm = 0, wk = 0, bk = 0, wr = 0, br = 0;
   for (let i = 0; i < 64; i++) {
     const p = b[i];
     if (!p) continue;
     const r = Math.floor(i / 8), c = i % 8;
+    if (r + c === 7) { if (p > 0) wr++; else br++; } // on the main road a1–h8
     const center = (c >= 2 && c <= 5 && r >= 2 && r <= 5) ? 6 : 0;
     if (p === 1) { wm++; s += MAN + (7 - r) * 5 + center + (r === 7 ? 6 : 0); }
     else if (p === -1) { bm++; s -= MAN + r * 5 + center + (r === 0 ? 6 : 0); }
     else if (p === 2) { wk++; s += KING + ((r - c === 0 || r + c === 7) ? 15 : 0); }
     else if (p === -2) { bk++; s -= KING + ((r - c === 0 || r + c === 7) ? 15 : 0); }
   }
+  return lonelyKing(s, wm + wk, bm + bk, wk, bk, wr, br);
+}
+
+// A lone king holds a draw against one or two pieces, and against three while it stands on the main road
+// and the other side has nothing there, so such endings are scored close to equal.
+export function lonelyKing(s, wn, bn, wk, bk, wr, br) {
+  if (wn === 1 && wk === 1 && (bn <= 2 || (bn === 3 && wr === 1 && br === 0))) return s >> 3;
+  if (bn === 1 && bk === 1 && (wn <= 2 || (wn === 3 && br === 1 && wr === 0))) return s >> 3;
   return s;
 }
 
