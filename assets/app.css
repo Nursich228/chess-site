@@ -1173,3 +1173,7 @@ body.ck-review #evalbar .evalfill, body.ck-review #evalbar .evaltext, body.ck-re
 #repStatus.bad { color: var(--red); }
 .boardcol > #repTrain { margin-top: 10px; padding: 10px 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
 .boardcol > #repTrain .pz-status { margin-top: 0; }
+/* nardy: best-move hint */
+.nb-ck.hint { box-shadow: 0 0 0 4px #2fb36b, 0 0 14px #2fb36b !important; }
+.nb-pt.hint { background: #2fb36b !important; filter: drop-shadow(0 0 6px #2fb36b); }
+.nb-off.hint { box-shadow: 0 0 0 3px #2fb36b, inset 0 0 6px rgba(0,0,0,.5); }

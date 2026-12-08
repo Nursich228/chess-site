@@ -24,10 +24,11 @@ const S = {
     tap: 'Tap a checker, then a highlighted point' },
 }[['ru', 'es', 'fr', 'de', 'pt', 'it', 'pl'].includes(LANG) ? LANG : 'en'];
 Object.assign(S, {"es": {"p1": "Jugador 1", "p2": "Jugador 2", "l_roll": "{p}: tira los dados", "l_move": "{p}: mueve tus fichas", "l_win": "¡Gana {p}! 🎉", "l_first": "Empieza {p}", "l_help": "Jugad por turnos: tirad los dados y moved. Se resaltan las fichas del jugador al que le toca.", "home1": "casa 1", "home2": "casa 2"}, "fr": {"p1": "Joueur 1", "p2": "Joueur 2", "l_roll": "{p} : lancez les dés", "l_move": "{p} : déplacez vos dames", "l_win": "{p} gagne ! 🎉", "l_first": "{p} commence", "l_help": "Jouez à tour de rôle : lancez les dés, puis déplacez. Les dames du joueur au trait sont surlignées.", "home1": "jan 1", "home2": "jan 2"}, "de": {"p1": "Spieler 1", "p2": "Spieler 2", "l_roll": "{p}: würfle", "l_move": "{p}: ziehe deine Steine", "l_win": "{p} gewinnt! 🎉", "l_first": "{p} fängt an", "l_help": "Zieht abwechselnd: würfeln, dann ziehen. Die Steine des Spielers am Zug sind markiert.", "home1": "Heim 1", "home2": "Heim 2"}, "ru": {"p1": "Игрок 1", "p2": "Игрок 2", "l_roll": "{p}: бросьте кубики", "l_move": "{p}: передвиньте шашки", "l_win": "{p} выиграл! 🎉", "l_first": "Первым ходит {p}", "l_help": "Ходите по очереди: бросьте кубики, потом передвиньте шашки. Подсвечены шашки того, чей сейчас ход.", "home1": "дом 1", "home2": "дом 2"}, "en": {"p1": "Player 1", "p2": "Player 2", "l_roll": "{p}: roll the dice", "l_move": "{p}: move your checkers", "l_win": "{p} wins! 🎉", "l_first": "{p} moves first", "l_help": "Take turns: roll the dice, then move. The checkers of the player to move are highlighted.", "home1": "home 1", "home2": "home 2"}, "pt": {"p1": "Jogador 1", "p2": "Jogador 2", "l_roll": "{p}: jogue os dados", "l_move": "{p}: mova suas pedras", "l_win": "{p} venceu! 🎉", "l_first": "{p} começa", "l_help": "Alternem a vez: joguem os dados e depois movam. As pedras de quem joga ficam destacadas.", "home1": "casa 1", "home2": "casa 2"}, "it": {"p1": "Giocatore 1", "p2": "Giocatore 2", "l_roll": "{p}: lancia i dadi", "l_move": "{p}: muovi le pedine", "l_win": "Vince {p}! 🎉", "l_first": "Inizia {p}", "l_help": "Giocate a turno: lanciate i dadi, poi muovete. Le pedine di chi deve muovere sono evidenziate.", "home1": "casa 1", "home2": "casa 2"}, "pl": {"p1": "Gracz 1", "p2": "Gracz 2", "l_roll": "{p}: rzuć kośćmi", "l_move": "{p}: przesuń pionki", "l_win": "{p} wygrywa! 🎉", "l_first": "Zaczyna {p}", "l_help": "Grajcie na zmianę: rzuć kośćmi, potem ruszaj. Pionki gracza, który ma ruch, są podświetlone.", "home1": "dom 1", "home2": "dom 2"}}[['ru', 'es', 'fr', 'de', 'pt', 'it', 'pl'].includes(LANG) ? LANG : 'en']);
+Object.assign(S, {"ru": {"hint": "Подсказка", "hint_msg": "Подсказка: подсвечены шашки и пункты лучшего хода"}, "en": {"hint": "Hint", "hint_msg": "Hint: the best move is highlighted"}, "es": {"hint": "Pista", "hint_msg": "Pista: la mejor jugada está resaltada"}, "fr": {"hint": "Indice", "hint_msg": "Indice : le meilleur coup est surligné"}, "de": {"hint": "Tipp", "hint_msg": "Tipp: der beste Zug ist markiert"}, "pt": {"hint": "Dica", "hint_msg": "Dica: o melhor lance está destacado"}, "it": {"hint": "Suggerimento", "hint_msg": "Suggerimento: la mossa migliore è evidenziata"}, "pl": {"hint": "Podpowiedź", "hint_msg": "Podpowiedź: najlepszy ruch jest podświetlony"}}[['ru', 'es', 'fr', 'de', 'pt', 'it', 'pl'].includes(LANG) ? LANG : 'en']);
 const fmt = (s, o) => s.replace(/\{(\w+)\}/g, (_, k) => o[k]);
 
 let g = null, level = prefs.get('nbLevel', 2), busy = false, msg = '';
-let turnStart = null, done = [], sel = null, fullBest = 0;
+let turnStart = null, done = [], sel = null, fullBest = 0, hint = null; // hint: best steps for the rest of the turn
 let score = prefs.get('nbScore-' + V, { w: 0, l: 0 });
 let score2 = prefs.get('nbScore2-' + V, [0, 0]); // two players on one device: wins of player 1 and player 2
 const HUMAN = 0; // against the computer the person plays side 0 (drawn at the bottom)
@@ -189,6 +190,7 @@ function render() {
   const srcs = new Set(steps.map((s) => s.from));
   const dests = sel !== null ? steps.filter((s) => s.from === sel) : [];
   const destSet = new Set(dests.map((s) => s.to));
+  const hintFrom = new Set((hint || []).map((s) => s.from)), hintTo = new Set((hint || []).map((s) => s.to));
   const out = [];
   const X = (c) => pad + c * u;
   // playing fields (left and right of the bar)
@@ -198,7 +200,7 @@ function render() {
   for (let a = 0; a < 24; a++) {
     const top = a >= 12, c = colOf(a);
     const dark = (c + (top ? 0 : 1)) % 2 === 0;
-    out.push(`<div class="nb-pt${top ? ' up' : ''}${dark ? ' dk' : ''}${destSet.has(N.pathOf(V, actor(), a)) ? ' dest' : ''}" data-a="${a}" style="left:${X(c)}px;width:${u}px;height:${u * 4.3}px;${top ? 'top:' + pad + 'px' : 'bottom:' + pad + 'px'}"></div>`);
+    out.push(`<div class="nb-pt${top ? ' up' : ''}${dark ? ' dk' : ''}${destSet.has(N.pathOf(V, actor(), a)) ? ' dest' : ''}${hintTo.has(N.pathOf(V, actor(), a)) ? ' hint' : ''}" data-a="${a}" style="left:${X(c)}px;width:${u}px;height:${u * 4.3}px;${top ? 'top:' + pad + 'px' : 'bottom:' + pad + 'px'}"></div>`);
     // a full-height tap zone over the whole half-column, so a finger does not have to hit the triangle exactly
     out.push(`<div class="nb-hit" data-a="${a}" style="left:${X(c)}px;width:${u}px;height:${H / 2 - pad}px;${top ? 'top:' + pad + 'px' : 'bottom:' + pad + 'px'}"></div>`);
     const x = g.board[a];
@@ -209,7 +211,7 @@ function render() {
     for (let k = 0; k < cnt; k++) {
       const cy = top ? pad + r + k * Math.min(gap, 2 * r) : H - pad - r - k * Math.min(gap, 2 * r);
       const isTop = k === cnt - 1;
-      out.push(`<div class="nb-ck ${x.s ? 'b' : 'w'}${isTop && canPick ? ' can' : ''}${isTop && sel === myPath && x.s === actor() ? ' sel' : ''}" data-a="${a}" style="left:${X(c) + u / 2 - r}px;top:${cy - r}px;width:${2 * r}px;height:${2 * r}px">${isTop && x.n > 5 ? x.n : ''}</div>`);
+      out.push(`<div class="nb-ck ${x.s ? 'b' : 'w'}${isTop && canPick ? ' can' : ''}${isTop && sel === myPath && x.s === actor() ? ' sel' : ''}${isTop && x.s === actor() && hintFrom.has(myPath) ? ' hint' : ''}" data-a="${a}" style="left:${X(c) + u / 2 - r}px;top:${cy - r}px;width:${2 * r}px;height:${2 * r}px">${isTop && x.n > 5 ? x.n : ''}</div>`);
     }
   }
   // the human's home: path 18..23
@@ -221,7 +223,7 @@ function render() {
   for (const side of [0, 1]) {
     for (let k = 0; k < g.bar[side]; k++) {
       const cy = side === HUMAN ? H / 2 + r * 1.3 + k * r * 0.8 : H / 2 - r * 1.3 - k * r * 0.8;
-      out.push(`<div class="nb-ck ${side ? 'b' : 'w'}${side === actor() && srcs.has(N.BAR) && k === g.bar[side] - 1 ? ' can' : ''}${side === actor() && sel === N.BAR ? ' sel' : ''}" data-bar="${side}" style="left:${X(6) + u / 2 - r}px;top:${cy - r}px;width:${2 * r}px;height:${2 * r}px"></div>`);
+      out.push(`<div class="nb-ck ${side ? 'b' : 'w'}${side === actor() && srcs.has(N.BAR) && k === g.bar[side] - 1 ? ' can' : ''}${side === actor() && sel === N.BAR ? ' sel' : ''}${side === actor() && hintFrom.has(N.BAR) && k === g.bar[side] - 1 ? ' hint' : ''}" data-bar="${side}" style="left:${X(6) + u / 2 - r}px;top:${cy - r}px;width:${2 * r}px;height:${2 * r}px"></div>`);
     }
   }
   // off trays
@@ -229,7 +231,7 @@ function render() {
   for (const side of [0, 1]) {
     const homeTop = N.absOf(V, side, 23) >= 12;
     const ty = homeTop ? pad : H / 2 + u * 0.3, th = H / 2 - pad - u * 0.3;
-    out.push(`<div class="nb-off${side === actor() && destSet.has(N.OFF) ? ' dest' : ''}" data-off="${side}" style="left:${ox}px;width:${ow}px;top:${ty}px;height:${th}px">${Array.from({ length: g.off[side] }, () => `<i class="${side ? 'b' : 'w'}"></i>`).join('')}</div>`);
+    out.push(`<div class="nb-off${side === actor() && destSet.has(N.OFF) ? ' dest' : ''}${side === actor() && hintTo.has(N.OFF) ? ' hint' : ''}" data-off="${side}" style="left:${ox}px;width:${ow}px;top:${ty}px;height:${th}px">${Array.from({ length: g.off[side] }, () => `<i class="${side ? 'b' : 'w'}"></i>`).join('')}</div>`);
   }
   // dice
   if (g.dice.length) {
@@ -255,6 +257,7 @@ function render() {
   const help = $('#nbHelp'); if (help) help.textContent = local ? S.l_help : V === 'long' ? S.help_long : S.help_short;
   $('#rollBtn').hidden = !(humansTurn() && !g.dice.length && !g.over && !busy);
   $('#undoBtn').hidden = !(humansTurn() && done.length && !busy);
+  hintBtn.hidden = !(humansTurn() && g.dice.length && !busy && !g.over && fullBest > done.length);
   $('#pipW').textContent = N.pips(g, 0); $('#pipB').textContent = N.pips(g, 1);
   $('#offW').textContent = g.off[0]; $('#offB').textContent = g.off[1];
   $('#score').innerHTML = local ? `${S.p1}: <b>${score2[0]}</b> · ${S.p2}: <b>${score2[1]}</b>` : `${S.wins}: <b>${score.w}</b> · ${S.losses}: <b>${score.l}</b>`;
@@ -277,7 +280,7 @@ function humanRoll() {
 }
 
 function beginTurn() {
-  turnStart = N.clone(g); done = []; sel = null;
+  turnStart = N.clone(g); done = []; sel = null; hint = null;
   fullBest = N.turns(g).best;
   if (!fullBest) {
     msg = humansTurn() ? S.no_moves : S.cpu_no_moves;
@@ -291,7 +294,7 @@ function beginTurn() {
 }
 
 function humanStep(s) {
-  done.push(s); sel = null;
+  done.push(s); sel = null; if (hint) { hint = null; msg = ""; }
   stepAnimated(g.turn, s);
   sound(s.hit ? 'capture' : 'move');
   // stepAnimated has already drawn the board; drawing again here would cut the animation short
@@ -347,10 +350,21 @@ board.addEventListener('click', (e) => {
   render();
 });
 
+// best-move hint for the person's dice (the same engine as the strongest computer level)
+const hintBtn = document.createElement('button');
+hintBtn.type = 'button'; hintBtn.className = 'btn ghost'; hintBtn.id = 'hintBtn'; hintBtn.textContent = S.hint; hintBtn.hidden = true;
+$('#undoBtn').after(hintBtn);
+hintBtn.onclick = () => {
+  if (busy || g.over || !humansTurn() || !g.dice.length) return;
+  const steps = N.botTurn(N.clone(g), 3);
+  if (!steps.length) return;
+  hint = steps; sel = null; msg = S.hint_msg;
+  render();
+};
 $('#rollBtn').textContent = S.roll;
 $('#undoBtn').textContent = S.undo;
 $('#rollBtn').onclick = humanRoll;
-$('#undoBtn').onclick = () => { if (!done.length) return; const keep = done.slice(0, -1); g = N.clone(turnStart); done = []; for (const s of keep) { N.applyStep(g, g.turn, s); done.push(s); } sel = null; render(); };
+$('#undoBtn').onclick = () => { if (!done.length) return; hint = null; const keep = done.slice(0, -1); g = N.clone(turnStart); done = []; for (const s of keep) { N.applyStep(g, g.turn, s); done.push(s); } sel = null; render(); };
 
 function newGame() {
   gameId++;
