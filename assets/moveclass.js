@@ -40,6 +40,15 @@ const L = {
   de: { oppMoving: 'Der Gegner zieht…', brilliant: 'Brillant', great: 'Großartig', best: 'Bester Zug', excellent: 'Exzellent', good: 'Gut', book: 'Theorie', inaccuracy: 'Ungenauigkeit', mistake: 'Fehler', blunder: 'Patzer',
     title: 'Zugbewertung', accuracy: 'Genauigkeit', toggle: 'Symbole auf dem Brett', wait: 'Züge werden bewertet…', none: 'Machen Sie einen Zug – hier erscheint seine Bewertung.',
     move: 'Zug {m}', better: 'besser war {b}', white: 'Weiß', black: 'Schwarz', you: 'Sie', cpu: 'Computer', chess: 'Schach', checkers: 'Dame' },
+  pt: { oppMoving: 'O adversário está jogando…', brilliant: 'Brilhante', great: 'Ótimo', best: 'Melhor', excellent: 'Excelente', good: 'Bom', book: 'Teoria', inaccuracy: 'Imprecisão', mistake: 'Erro', blunder: 'Erro grave',
+    title: 'Qualidade dos lances', accuracy: 'Precisão', toggle: 'Selos no tabuleiro', wait: 'Avaliando os lances…', none: 'Faça um lance e a avaliação dele aparece aqui.',
+    move: 'Lance {m}', better: 'melhor era {b}', white: 'Brancas', black: 'Pretas', you: 'Você', cpu: 'Computador', chess: 'Xadrez', checkers: 'Damas' },
+  it: { oppMoving: 'L’avversario sta muovendo…', brilliant: 'Brillante', great: 'Ottima', best: 'Migliore', excellent: 'Eccellente', good: 'Buona', book: 'Teoria', inaccuracy: 'Imprecisione', mistake: 'Errore', blunder: 'Grave errore',
+    title: 'Qualità delle mosse', accuracy: 'Precisione', toggle: 'Etichette sulla scacchiera', wait: 'Valuto le mosse…', none: 'Fai una mossa e qui comparirà il suo giudizio.',
+    move: 'Mossa {m}', better: 'era meglio {b}', white: 'Bianco', black: 'Nero', you: 'Tu', cpu: 'Computer', chess: 'Scacchi', checkers: 'Dama' },
+  pl: { oppMoving: 'Przeciwnik wykonuje ruch…', brilliant: 'Genialny', great: 'Świetny', best: 'Najlepszy', excellent: 'Doskonały', good: 'Dobry', book: 'Teoria', inaccuracy: 'Niedokładność', mistake: 'Błąd', blunder: 'Gruby błąd',
+    title: 'Jakość ruchów', accuracy: 'Dokładność', toggle: 'Znaczki na planszy', wait: 'Oceniam ruchy…', none: 'Wykonaj ruch, a tutaj pojawi się jego ocena.',
+    move: 'Ruch {m}', better: 'lepszy był {b}', white: 'Białe', black: 'Czarne', you: 'Ty', cpu: 'Komputer', chess: 'Szachy', checkers: 'Warcaby' },
 };
 export const MT = L[document.documentElement.lang] || L.en;
 export const label = (cls) => MT[cls] || cls;

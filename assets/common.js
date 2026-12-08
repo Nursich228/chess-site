@@ -277,7 +277,7 @@ document.querySelectorAll('.fab').forEach((b) => { const t = b.textContent.trim(
   const aside = document.querySelector('aside.panel');
   if (!status || !aside) return;
   const lang = document.documentElement.lang || 'en';
-  const L = { ru: ['уровень', 'изменить'], en: ['level', 'change'], es: ['nivel', 'cambiar'], fr: ['niveau', 'modifier'], de: ['Stufe', 'ändern'] }[lang] || ['level', 'change'];
+  const L = { ru: ['уровень', 'изменить'], en: ['level', 'change'], es: ['nivel', 'cambiar'], fr: ['niveau', 'modifier'], de: ['Stufe', 'ändern'], pt: ['nível', 'mudar'], it: ['livello', 'cambia'], pl: ['poziom', 'zmień'] }[lang] || ['level', 'change'];
   const groups = () => [...aside.querySelectorAll('section')].filter((sec) => !sec.hidden && !sec.contains(status) && sec.querySelector(':scope > .seg'));
   if (!groups().length) return;
   const chip = document.createElement('button');

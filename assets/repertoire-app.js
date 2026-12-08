@@ -15,7 +15,7 @@ const esc = (x) => String(x).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 const BASE = new URL('./', import.meta.url).href;
 const KEY = 'ck-repertoire-v1';
 const ANALYSIS = { russian: '/checkers', english: '/english-checkers-calculator', intl: '/international-draughts-calculator' };
-const DEF_VARIANT = { en: 'english', fr: 'intl' }[LANG] || 'russian';
+const DEF_VARIANT = { en: 'english', fr: 'intl', pl: 'intl', it: 'intl' }[LANG] || 'russian';
 
 // ---------- storage ----------
 let store = load();
